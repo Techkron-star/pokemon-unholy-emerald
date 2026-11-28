@@ -2,6 +2,10 @@
 #define GUARD_GENESIS2_RUNTIME_H
 #include "global.h"
 void G2_StartNewGame(void);
+void G2_StartConfiguredWorld(u32 seed, bool32 nativeTerrain);
+void G2_CancelNewGame(void);
+bool32 G2_RuntimeSucceeded(void);
+u32 G2_RuntimeMapCount(void);
 void G2_CommitNewGame(void);
 void G2_LoadWorld(void);
 void G2_RuntimeTick(void);

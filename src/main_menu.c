@@ -1,5 +1,6 @@
 #include "global.h"
 #include "genesis2/runtime.h"
+#include "genesis2/creator.h"
 #include "trainer_pokemon_sprites.h"
 #include "bg.h"
 #include "constants/rgb.h"
@@ -193,6 +194,7 @@ static void Task_HandleMainMenuInput(u8);
 static void Task_HandleMainMenuAPressed(u8);
 static void Task_HandleMainMenuBPressed(u8);
 static void Task_NewGameBirchSpeech_Init(u8);
+static void Task_G2CreatorInit(u8);
 static void Task_DisplayMainMenuInvalidActionError(u8);
 static void AddBirchSpeechObjects(u8);
 static void Task_NewGameBirchSpeech_WaitToShowBirch(u8);
@@ -1110,7 +1112,7 @@ static void Task_HandleMainMenuAPressed(u8 taskId)
 
             gPlttBufferUnfaded[0] = RGB_BLACK;
             gPlttBufferFaded[0] = RGB_BLACK;
-            gTasks[taskId].func = Task_NewGameBirchSpeech_Init;
+            gTasks[taskId].func = Task_G2CreatorInit;
             break;
         case ACTION_CONTINUE:
             gPlttBufferUnfaded[0] = RGB_BLACK;
@@ -1331,9 +1333,347 @@ static void HighlightSelectedMainMenuItem(enum PartyMenuType menuType, u8 select
 #define tBrendanSpriteId data[10]
 #define tMaySpriteId data[11]
 
+/* Creator uses the existing title callback, which ticks Genesis once per frame.
+ * All configuration lives outside the save until the user confirms and boot succeeds. */
+static EWRAM_DATA struct G2_CreatorConfig sCreator = {0};
+static EWRAM_DATA u8 sSeedChars[G2_CREATOR_SEED_LENGTH] = {0};
+static EWRAM_DATA u8 sSeedDraft[G2_CREATOR_SEED_LENGTH] = {0};
+static EWRAM_DATA u8 sCreatorRow = 0, sSeedPos = 0;
+static EWRAM_DATA u32 sLastReady = 0;
+static const char sSeedAscii[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
+static const u8 sSeedGlyphs[] = _(" ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_");
+static const struct WindowTemplate sCreatorWindows[] =
+{
+    {.bg = 0, .tilemapLeft = 1, .tilemapTop = 1, .width = 28,
+     .height = 18, .paletteNum = 15, .baseBlock = 1},
+    DUMMY_WIN_TEMPLATE
+};
+
+static const u8 *const sCreatorNamesEs[] =
+{
+    COMPOUND_STRING("Semilla"), COMPOUND_STRING("Terreno"),
+    COMPOUND_STRING("Dificultad"), COMPOUND_STRING("Idioma"),
+    COMPOUND_STRING("Texto"), COMPOUND_STRING("Nemesis*"),
+    COMPOUND_STRING("Mutaciones*"), COMPOUND_STRING("Fauna*"),
+    COMPOUND_STRING("Animaciones"), COMPOUND_STRING("Crear mundo")
+};
+static const u8 *const sCreatorNamesEn[] =
+{
+    COMPOUND_STRING("Seed"), COMPOUND_STRING("Terrain"),
+    COMPOUND_STRING("Difficulty"), COMPOUND_STRING("Language"),
+    COMPOUND_STRING("Text"), COMPOUND_STRING("Nemesis*"),
+    COMPOUND_STRING("Mutations*"), COMPOUND_STRING("Wildlife*"),
+    COMPOUND_STRING("Animations"), COMPOUND_STRING("Create world")
+};
+
+static void CreatorPrint(u8 x, u8 y, const u8 *str)
+{
+    AddTextPrinterParameterized3(0, FONT_SMALL, x, y, sTextColor_Headers, TEXT_SKIP_DRAW, str);
+}
+
+static const u8 *CreatorLang(const u8 *es, const u8 *en)
+{
+    return sCreator.spanish ? es : en;
+}
+
+static const u8 *CreatorOn(bool32 value)
+{
+    return value ? CreatorLang(COMPOUND_STRING("SI"), COMPOUND_STRING("ON"))
+                 : CreatorLang(COMPOUND_STRING("NO"), COMPOUND_STRING("OFF"));
+}
+
+static u32 CreatorSeedLength(const u8 *chars)
+{
+    u32 n = G2_CREATOR_SEED_LENGTH;
+    while (n && chars[n - 1] == 0) --n;
+    return n;
+}
+
+static void CreatorSeedText(const u8 *chars, u8 *out, bool32 full)
+{
+    u32 i, n = full ? G2_CREATOR_SEED_LENGTH : CreatorSeedLength(chars);
+    for (i = 0; i < n; ++i)
+        out[i] = sSeedGlyphs[chars[i]];
+    out[n] = EOS;
+}
+
+static void CreatorFlush(void)
+{
+    PutWindowTilemap(0);
+    CopyWindowToVram(0, COPYWIN_FULL);
+}
+
+static void CreatorDraw(void)
+{
+    u8 i, seedText[G2_CREATOR_SEED_LENGTH + 1];
+    const u8 *values[9];
+    FillWindowPixelBuffer(0, PIXEL_FILL(1));
+    CreatorPrint(2, 1, COMPOUND_STRING("GENESIS WORLD CREATOR"));
+    CreatorSeedText(sSeedChars, seedText, FALSE);
+    values[0] = seedText[0] == EOS
+        ? CreatorLang(COMPOUND_STRING("Aleatoria"), COMPOUND_STRING("Random")) : seedText;
+    values[1] = sCreator.nativeTerrain
+        ? COMPOUND_STRING("Hoenn original") : COMPOUND_STRING("Procedural");
+    values[2] = sCreator.hard
+        ? CreatorLang(COMPOUND_STRING("Dificil"), COMPOUND_STRING("Hard")) : COMPOUND_STRING("Normal");
+    values[3] = sCreator.spanish ? COMPOUND_STRING("Espanol") : COMPOUND_STRING("English");
+    switch (sCreator.textSpeed)
+    {
+    case OPTIONS_TEXT_SPEED_INSTANT: values[4] = COMPOUND_STRING("Instant"); break;
+    case OPTIONS_TEXT_SPEED_FAST: values[4] = CreatorLang(COMPOUND_STRING("Rapida"), COMPOUND_STRING("Fast")); break;
+    default: values[4] = COMPOUND_STRING("Normal"); break;
+    }
+    values[5] = CreatorOn(sCreator.features & G2_CREATOR_NEMESIS);
+    values[6] = CreatorOn(sCreator.features & G2_CREATOR_MUTATIONS);
+    values[7] = CreatorOn(sCreator.features & G2_CREATOR_ENCOUNTERS);
+    values[8] = CreatorOn(sCreator.animations);
+    for (i = 0; i < ARRAY_COUNT(sCreatorNamesEs); ++i)
+    {
+        u8 y = 16 + i * 11;
+        if (i == sCreatorRow) CreatorPrint(0, y, COMPOUND_STRING(">"));
+        CreatorPrint(10, y, sCreator.spanish ? sCreatorNamesEs[i] : sCreatorNamesEn[i]);
+        if (i < ARRAY_COUNT(values)) CreatorPrint(108, y, values[i]);
+    }
+    CreatorPrint(0, 128, CreatorLang(COMPOUND_STRING("* Integracion pendiente"), COMPOUND_STRING("* Integration pending")));
+    CreatorFlush();
+}
+
+static void CreatorDrawSeed(void)
+{
+    u8 i, glyph[2] = {0, EOS};
+    FillWindowPixelBuffer(0, PIXEL_FILL(1));
+    CreatorPrint(4, 4, CreatorLang(COMPOUND_STRING("Editar semilla (16 caracteres)"), COMPOUND_STRING("Edit seed (16 characters)")));
+    for (i = 0; i < G2_CREATOR_SEED_LENGTH; ++i)
+    {
+        glyph[0] = sSeedGlyphs[sSeedDraft[i]];
+        CreatorPrint(8 + i * 12, 32, glyph);
+        CreatorPrint(8 + i * 12, 44, i == sSeedPos ? COMPOUND_STRING("^") : COMPOUND_STRING("-"));
+    }
+    CreatorPrint(4, 65, CreatorLang(COMPOUND_STRING("Arriba/abajo: caracter"), COMPOUND_STRING("Up/down: character")));
+    CreatorPrint(4, 79, CreatorLang(COMPOUND_STRING("Izq/der: posicion"), COMPOUND_STRING("Left/right: position")));
+    CreatorPrint(4, 93, CreatorLang(COMPOUND_STRING("SELECT: borrar todo"), COMPOUND_STRING("SELECT: clear all")));
+    CreatorPrint(4, 107, CreatorLang(COMPOUND_STRING("A: aceptar   B: cancelar"), COMPOUND_STRING("A: accept   B: cancel")));
+    CreatorPrint(4, 121, CreatorLang(COMPOUND_STRING("Vacio = aleatoria"), COMPOUND_STRING("Empty = random")));
+    CreatorFlush();
+}
+
+static void Task_G2CreatorInput(u8 taskId);
+static void Task_G2CreatorSeed(u8 taskId)
+{
+    const u8 count = sizeof(sSeedAscii) - 1;
+    if (JOY_NEW(A_BUTTON | B_BUTTON))
+    {
+        if (JOY_NEW(A_BUTTON)) memcpy(sSeedChars, sSeedDraft, sizeof(sSeedChars));
+        gTasks[taskId].func = Task_G2CreatorInput;
+        CreatorDraw();
+        return;
+    }
+    if (JOY_NEW(SELECT_BUTTON)) memset(sSeedDraft, 0, sizeof(sSeedDraft));
+    else if (JOY_NEW(DPAD_LEFT)) sSeedPos = (sSeedPos + G2_CREATOR_SEED_LENGTH - 1) % G2_CREATOR_SEED_LENGTH;
+    else if (JOY_NEW(DPAD_RIGHT)) sSeedPos = (sSeedPos + 1) % G2_CREATOR_SEED_LENGTH;
+    else if (JOY_NEW(DPAD_UP)) sSeedDraft[sSeedPos] = (sSeedDraft[sSeedPos] + 1) % count;
+    else if (JOY_NEW(DPAD_DOWN)) sSeedDraft[sSeedPos] = (sSeedDraft[sSeedPos] + count - 1) % count;
+    else return;
+    CreatorDrawSeed();
+}
+
+static void CreatorDrawBoot(bool32 failed)
+{
+    u8 seed[9], count[12], *end;
+    u32 total = G2_RuntimeMapCount();
+    u32 ready = gGenesis2Stats.mapsReady;
+    FillWindowPixelBuffer(0, PIXEL_FILL(1));
+    CreatorPrint(4, 4, COMPOUND_STRING("GENESIS ENGINE 2"));
+    CreatorPrint(4, 20, COMPOUND_STRING("SEED (HEX):"));
+    ConvertIntToHexStringN(seed, (s32)sCreator.seed, STR_CONV_MODE_LEADING_ZEROS, 8);
+    CreatorPrint(100, 20, seed);
+    if (failed)
+    {
+        CreatorPrint(4, 44, CreatorLang(COMPOUND_STRING("Error de generacion / GBAX"), COMPOUND_STRING("Generation / GBAX error")));
+        CreatorPrint(4, 64, CreatorLang(COMPOUND_STRING("A: ajustar mundo"), COMPOUND_STRING("A: edit world")));
+        CreatorPrint(4, 82, CreatorLang(COMPOUND_STRING("B: cancelar"), COMPOUND_STRING("B: cancel")));
+    }
+    else if (G2_RuntimeSucceeded())
+    {
+        CreatorPrint(4, 44, CreatorLang(COMPOUND_STRING("Mundo preparado"), COMPOUND_STRING("World ready")));
+        CreatorPrint(4, 102, CreatorLang(COMPOUND_STRING("A: empezar aventura"), COMPOUND_STRING("A: start adventure")));
+        FillWindowPixelRect(0, PIXEL_FILL(2), 4, 75, 210, 8);
+    }
+    else
+    {
+        CreatorPrint(4, 44, CreatorLang(COMPOUND_STRING("Generando y validando rutas"), COMPOUND_STRING("Generating and validating routes")));
+        end = ConvertUIntToDecimalStringN(count, ready, STR_CONV_MODE_LEFT_ALIGN, 3);
+        end = StringCopy(end, COMPOUND_STRING("/"));
+        ConvertUIntToDecimalStringN(end, total, STR_CONV_MODE_LEFT_ALIGN, 3);
+        CreatorPrint(4, 60, count);
+        FillWindowPixelRect(0, PIXEL_FILL(3), 4, 75, 210, 8);
+        if (total && ready) FillWindowPixelRect(0, PIXEL_FILL(2), 4, 75, 210 * min(ready,total) / total, 8);
+        CreatorPrint(4, 102, CreatorLang(COMPOUND_STRING("B: cancelar"), COMPOUND_STRING("B: cancel")));
+    }
+    CreatorFlush();
+}
+
+static void Task_G2CreatorLeave(u8 taskId)
+{
+    if (gPaletteFade.active) return;
+    ClearWindowTilemap(0);
+    FreeAllWindowBuffers();
+    if (gTasks[taskId].data[0])
+    {
+        G2Creator_ApplyOptions();
+        gTasks[taskId].func = Task_NewGameBirchSpeech_Init;
+    }
+    else
+    {
+        G2Creator_Cancel();
+        DestroyTask(taskId);
+        SetMainCallback2(CB2_InitMainMenu);
+    }
+}
+
+static void CreatorLeave(u8 taskId, bool32 start)
+{
+    gTasks[taskId].data[0] = start;
+    BeginNormalPaletteFade(PALETTES_ALL, 0, 0, 16, RGB_BLACK);
+    gTasks[taskId].func = Task_G2CreatorLeave;
+}
+
+static void Task_G2CreatorBoot(u8 taskId)
+{
+    bool32 complete = G2_RuntimeComplete();
+    bool32 success = G2_RuntimeSucceeded();
+    if (gPaletteFade.active) return;
+    if (JOY_NEW(B_BUTTON))
+    {
+        G2Creator_Cancel();
+        gTasks[taskId].func = Task_G2CreatorInput;
+        CreatorDraw();
+        return;
+    }
+    if (complete && JOY_NEW(A_BUTTON))
+    {
+        if (success) CreatorLeave(taskId, TRUE);
+        else
+        {
+            G2Creator_Cancel();
+            gTasks[taskId].func = Task_G2CreatorInput;
+            CreatorDraw();
+        }
+        return;
+    }
+    if (sLastReady != gGenesis2Stats.mapsReady || gTasks[taskId].data[1] != gGenesis2Stats.status)
+    {
+        sLastReady = gGenesis2Stats.mapsReady;
+        gTasks[taskId].data[1] = gGenesis2Stats.status;
+        CreatorDrawBoot(complete && !success);
+    }
+}
+
+static void Task_G2CreatorConfirm(u8 taskId)
+{
+    char ascii[G2_CREATOR_SEED_LENGTH + 1];
+    u32 i, n;
+    if (JOY_NEW(B_BUTTON))
+    {
+        gTasks[taskId].func = Task_G2CreatorInput;
+        CreatorDraw();
+    }
+    else if (JOY_NEW(A_BUTTON))
+    {
+        n = CreatorSeedLength(sSeedChars);
+        for (i = 0; i < n; ++i) ascii[i] = sSeedAscii[sSeedChars[i]];
+        ascii[n] = 0;
+        sCreator.seed = n ? G2Creator_ParseSeed(ascii) : Random32();
+        G2Creator_Begin(&sCreator);
+        sLastReady = gGenesis2Stats.mapsReady;
+        gTasks[taskId].data[1] = gGenesis2Stats.status;
+        gTasks[taskId].func = Task_G2CreatorBoot;
+        CreatorDrawBoot(G2_RuntimeComplete() && !G2_RuntimeSucceeded());
+    }
+}
+
+static void Task_G2CreatorInput(u8 taskId)
+{
+    if (gPaletteFade.active) return;
+    if (JOY_NEW(B_BUTTON))
+    {
+        CreatorLeave(taskId, FALSE);
+        return;
+    }
+    if (JOY_NEW(START_BUTTON) || (sCreatorRow == 9 && JOY_NEW(A_BUTTON)))
+    {
+        FillWindowPixelBuffer(0, PIXEL_FILL(1));
+        CreatorPrint(4, 20, CreatorLang(COMPOUND_STRING("Crear nuevo mundo?"), COMPOUND_STRING("Create new world?")));
+        CreatorPrint(4, 42, CreatorLang(COMPOUND_STRING("Tu partida anterior no se borra"), COMPOUND_STRING("Previous save is not erased")));
+        CreatorPrint(4, 56, CreatorLang(COMPOUND_STRING("hasta guardar una nueva."), COMPOUND_STRING("until you save the new game.")));
+        CreatorPrint(4, 88, CreatorLang(COMPOUND_STRING("A: generar   B: volver"), COMPOUND_STRING("A: generate   B: back")));
+        CreatorFlush();
+        gTasks[taskId].func = Task_G2CreatorConfirm;
+        return;
+    }
+    if (JOY_NEW(DPAD_UP)) sCreatorRow = (sCreatorRow + 9) % 10;
+    else if (JOY_NEW(DPAD_DOWN)) sCreatorRow = (sCreatorRow + 1) % 10;
+    else if (JOY_NEW(A_BUTTON | DPAD_LEFT | DPAD_RIGHT))
+    {
+        switch (sCreatorRow)
+        {
+        case 0:
+            memcpy(sSeedDraft, sSeedChars, sizeof(sSeedChars));
+            sSeedPos = 0;
+            gTasks[taskId].func = Task_G2CreatorSeed;
+            CreatorDrawSeed();
+            return;
+        case 1: sCreator.nativeTerrain = !sCreator.nativeTerrain; break;
+        case 2: sCreator.hard = !sCreator.hard; break;
+        case 3: sCreator.spanish = !sCreator.spanish; break;
+        case 4:
+            sCreator.textSpeed = OPTIONS_TEXT_SPEED_MID
+                + (sCreator.textSpeed - OPTIONS_TEXT_SPEED_MID + (JOY_NEW(DPAD_LEFT) ? 2 : 1)) % 3;
+            break;
+        case 5: sCreator.features ^= G2_CREATOR_NEMESIS; break;
+        case 6: sCreator.features ^= G2_CREATOR_MUTATIONS; break;
+        case 7: sCreator.features ^= G2_CREATOR_ENCOUNTERS; break;
+        case 8: sCreator.animations = !sCreator.animations; break;
+        }
+    }
+    else return;
+    CreatorDraw();
+}
+
+static void Task_G2CreatorInit(u8 taskId)
+{
+    G2Creator_Cancel();
+    G2Creator_Defaults(&sCreator);
+    memset(sSeedChars, 0, sizeof(sSeedChars));
+    sCreatorRow = 0;
+    SetGpuReg(REG_OFFSET_DISPCNT, 0);
+    SetGpuReg(REG_OFFSET_WIN0H, 0);
+    SetGpuReg(REG_OFFSET_WIN0V, 0);
+    SetGpuReg(REG_OFFSET_WININ, 0);
+    SetGpuReg(REG_OFFSET_WINOUT, 0);
+    SetGpuReg(REG_OFFSET_BLDCNT, 0);
+    SetGpuReg(REG_OFFSET_BLDY, 0);
+    ResetBgsAndClearDma3BusyFlags(0);
+    InitBgsFromTemplates(0, sMainMenuBgTemplates, ARRAY_COUNT(sMainMenuBgTemplates));
+    ChangeBgX(0, 0, BG_COORD_SET);
+    ChangeBgY(0, 0, BG_COORD_SET);
+    if (!InitWindowsUnchecked(sCreatorWindows))
+    {
+        FreeAllWindowBuffers();
+        DestroyTask(taskId);
+        SetMainCallback2(CB2_InitMainMenu);
+        return;
+    }
+    LoadPalette(sMainMenuTextPal, BG_PLTT_ID(15), PLTT_SIZE_4BPP);
+    DeactivateAllTextPrinters();
+    CreatorDraw();
+    ShowBg(0);
+    BeginNormalPaletteFade(PALETTES_ALL, 0, 16, 0, RGB_BLACK);
+    gTasks[taskId].func = Task_G2CreatorInput;
+}
+
 static void Task_NewGameBirchSpeech_Init(u8 taskId)
 {
-    G2_StartNewGame();
     SetGpuReg(REG_OFFSET_DISPCNT, 0);
     SetGpuReg(REG_OFFSET_DISPCNT, DISPCNT_OBJ_ON | DISPCNT_OBJ_1D_MAP);
     InitBgFromTemplate(&sBirchBgTemplate);

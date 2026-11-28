@@ -1,5 +1,6 @@
 #include "global.h"
 #include "genesis2/runtime.h"
+#include "genesis2/creator.h"
 #include "genesis2/world.h"
 #include "genesis_route_first.h"
 #include "gbax/gbax.h"
@@ -79,11 +80,40 @@ static void BeginWorld(u32 seed)
     gGenesis2Stats.status = 2;
 }
 
+void G2_CancelNewGame(void)
+{
+    sIntroPending = FALSE;
+    sRuntime = NULL; sPublished = NULL; sPublishedEntry = NULL;
+    memset(&gGenesis2Stats, 0, sizeof(gGenesis2Stats));
+}
+
+void G2_StartConfiguredWorld(u32 seed, bool32 nativeTerrain)
+{
+    G2_CancelNewGame();
+    sPendingSeed = seed;
+    sIntroPending = TRUE;
+    if (nativeTerrain)
+    {
+        gGenesis2Stats.seed = seed;
+        gGenesis2Stats.status = 5; /* Explicit native mode: no cache required. */
+    }
+    else
+        BeginWorld(seed);
+}
+
 void G2_StartNewGame(void)
 {
-    sPendingSeed = Random32();
-    sIntroPending = TRUE;
-    BeginWorld(sPendingSeed);
+    G2_StartConfiguredWorld(Random32(), FALSE);
+}
+
+bool32 G2_RuntimeSucceeded(void)
+{
+    return gGenesis2Stats.status == 3 || gGenesis2Stats.status == 5;
+}
+
+u32 G2_RuntimeMapCount(void)
+{
+    return ARRAY_COUNT(sG2Maps);
 }
 
 void G2_CommitNewGame(void)
@@ -97,6 +127,7 @@ void G2_CommitNewGame(void)
         record = (void *)(block->payload + UNHOLY_SAVE4_GENESIS_OFFSET);
         *record = (struct G2_Record){G2_RECORD_MAGIC, GENESIS2_VERSION,
                                     G2_CATALOG_VERSION, sPendingSeed};
+        G2Creator_WriteConfig(block);
         UnholySave4_Commit();
     }
     sIntroPending = FALSE;
@@ -110,6 +141,14 @@ void G2_LoadWorld(void)
     {
         sRuntime = NULL; sPublished = NULL; sPublishedEntry = NULL;
         gGenesis2Stats.status = 0;
+        return;
+    }
+    if (G2Creator_TerrainIsNative())
+    {
+        sRuntime = NULL; sPublished = NULL; sPublishedEntry = NULL;
+        memset(&gGenesis2Stats, 0, sizeof(gGenesis2Stats));
+        gGenesis2Stats.seed = record->seed;
+        gGenesis2Stats.status = 5;
         return;
     }
     BeginWorld(record->seed);
