@@ -6,7 +6,7 @@ Base: Genesis 2 modular topology pilot (PR #141). No changes to master.
   random seed, procedural terrain, Hard, Spanish UI, fast text, animations on,
   three requested feature flags on. FRLG path is unchanged.
 - Seed entry: 16 characters, uppercase ASCII alphabet plus digits, spaces,
-  hyphen/underscore. D-pad edits, SELECT clears, A accepts, B cancels. Empty
+  hyphen. D-pad edits, SELECT clears, A accepts, B cancels. Empty
   (including trailing blank slots) resolves once via Random32 on confirmation.
   Decimal and 0X-prefixed hexadecimal values within uint32 are literal;
   other text hashes with case-folded FNV-1a. Zero is valid. Boot shows hex.
@@ -18,7 +18,9 @@ Base: Genesis 2 modular topology pilot (PR #141). No changes to master.
   unchanged at 1040..1055; creator record at 1056..1067 has independent magic,
   version, feature bits, terrain and initial difficulty. CRC shared with
   existing SaveBlock4. Older saves retain original behavior. Options are
-  applied again after new game reset; difficulty uses real DIFFICULTY_HARD.
+  applied again after new game reset. With B_VAR_DIFFICULTY=0, the existing
+  difficulty getter reads the CRC-protected world preset; legacy saves stay
+  Normal. Hard trainer/partner variants still fall back to Normal if absent.
   Geography cannot be toggled in Options for creator saves.
 - Native mode skips cache initialization and is recognized on Continue.
 - Requested Nemesis, mutation and wildlife flags are deliberately marked
@@ -42,6 +44,7 @@ Base: Genesis 2 modular topology pilot (PR #141). No changes to master.
    without GBAX shows failure; failure cannot continue into Birch.
 4. After new game, verify difficulty Hard, Spanish UI, Fast, animations on,
    stored identity and configuration CRC, Continue reconstructs same cache,
+   Hard trainer variants only where their data exists,
    terrain is locked. Test naming screen and first truck warp.
 5. Integrate real feature consumers and test on/off separately before
    removing pending labels. Verify actual ARM stack/EWRAM/VRAM and frame

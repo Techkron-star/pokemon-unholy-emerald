@@ -66,7 +66,7 @@ static const u8 *ReadConfig(void)
 {
     const struct SaveBlock4 *block = &gSaveBlock3Ptr->unholySave4;
     const u8 *p = block->payload + CREATOR_OFFSET;
-    if (p[0] != 'G' || p[1] != 'W' || p[2] != 'C' || p[3] != 1
+    if (GAME_VERSION != VERSION_EMERALD || p[0] != 'G' || p[1] != 'W' || p[2] != 'C' || p[3] != 1
         || (p[4] & ~G2_CREATOR_FEATURES) || p[5] > 1 || p[6] > 1
         || !UnholySave4_Validate(block))
         return NULL;
@@ -82,6 +82,12 @@ bool32 G2Creator_TerrainIsNative(void)
 {
     const u8 *p = ReadConfig();
     return p && p[5] == 1;
+}
+
+bool32 G2Creator_IsHard(void)
+{
+    const u8 *p = ReadConfig();
+    return p && p[6] == 1;
 }
 
 u8 G2Creator_GetFeatureFlags(void)

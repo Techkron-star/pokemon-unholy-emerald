@@ -1,4 +1,5 @@
 #include "global.h"
+#include "genesis2/creator.h"
 #include "data.h"
 #include "event_data.h"
 #include "script.h"
@@ -6,8 +7,10 @@
 
 enum DifficultyLevel GetCurrentDifficultyLevel(void)
 {
+    /* Creator saves provide a fixed world difficulty even when expansion's
+     * optional script-controlled variable is disabled. Legacy saves stay Normal. */
     if (!B_VAR_DIFFICULTY)
-        return DIFFICULTY_NORMAL;
+        return G2Creator_IsHard() ? DIFFICULTY_HARD : DIFFICULTY_NORMAL;
 
     return VarGet(B_VAR_DIFFICULTY);
 }

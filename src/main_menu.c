@@ -1340,8 +1340,8 @@ static EWRAM_DATA u8 sSeedChars[G2_CREATOR_SEED_LENGTH] = {0};
 static EWRAM_DATA u8 sSeedDraft[G2_CREATOR_SEED_LENGTH] = {0};
 static EWRAM_DATA u8 sCreatorRow = 0, sSeedPos = 0;
 static EWRAM_DATA u32 sLastReady = 0;
-static const char sSeedAscii[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
-static const u8 sSeedGlyphs[] = _(" ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_");
+static const char sSeedAscii[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
+static const u8 sSeedGlyphs[] = _(" ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-");
 static const struct WindowTemplate sCreatorWindows[] =
 {
     {.bg = 0, .tilemapLeft = 1, .tilemapTop = 1, .width = 28,
@@ -1353,16 +1353,16 @@ static const u8 *const sCreatorNamesEs[] =
 {
     COMPOUND_STRING("Semilla"), COMPOUND_STRING("Terreno"),
     COMPOUND_STRING("Dificultad"), COMPOUND_STRING("Idioma"),
-    COMPOUND_STRING("Texto"), COMPOUND_STRING("Nemesis*"),
-    COMPOUND_STRING("Mutaciones*"), COMPOUND_STRING("Fauna*"),
+    COMPOUND_STRING("Texto"), COMPOUND_STRING("Nemesis+"),
+    COMPOUND_STRING("Mutaciones+"), COMPOUND_STRING("Fauna+"),
     COMPOUND_STRING("Animaciones"), COMPOUND_STRING("Crear mundo")
 };
 static const u8 *const sCreatorNamesEn[] =
 {
     COMPOUND_STRING("Seed"), COMPOUND_STRING("Terrain"),
     COMPOUND_STRING("Difficulty"), COMPOUND_STRING("Language"),
-    COMPOUND_STRING("Text"), COMPOUND_STRING("Nemesis*"),
-    COMPOUND_STRING("Mutations*"), COMPOUND_STRING("Wildlife*"),
+    COMPOUND_STRING("Text"), COMPOUND_STRING("Nemesis+"),
+    COMPOUND_STRING("Mutations+"), COMPOUND_STRING("Wildlife+"),
     COMPOUND_STRING("Animations"), COMPOUND_STRING("Create world")
 };
 
@@ -1415,12 +1415,12 @@ static void CreatorDraw(void)
     values[1] = sCreator.nativeTerrain
         ? COMPOUND_STRING("Hoenn original") : COMPOUND_STRING("Procedural");
     values[2] = sCreator.hard
-        ? CreatorLang(COMPOUND_STRING("Dificil"), COMPOUND_STRING("Hard")) : COMPOUND_STRING("Normal");
-    values[3] = sCreator.spanish ? COMPOUND_STRING("Espanol") : COMPOUND_STRING("English");
+        ? CreatorLang(COMPOUND_STRING("Difícil"), COMPOUND_STRING("Hard")) : COMPOUND_STRING("Normal");
+    values[3] = sCreator.spanish ? COMPOUND_STRING("Español") : COMPOUND_STRING("English");
     switch (sCreator.textSpeed)
     {
     case OPTIONS_TEXT_SPEED_INSTANT: values[4] = COMPOUND_STRING("Instant"); break;
-    case OPTIONS_TEXT_SPEED_FAST: values[4] = CreatorLang(COMPOUND_STRING("Rapida"), COMPOUND_STRING("Fast")); break;
+    case OPTIONS_TEXT_SPEED_FAST: values[4] = CreatorLang(COMPOUND_STRING("Rápida"), COMPOUND_STRING("Fast")); break;
     default: values[4] = COMPOUND_STRING("Normal"); break;
     }
     values[5] = CreatorOn(sCreator.features & G2_CREATOR_NEMESIS);
@@ -1434,7 +1434,7 @@ static void CreatorDraw(void)
         CreatorPrint(10, y, sCreator.spanish ? sCreatorNamesEs[i] : sCreatorNamesEn[i]);
         if (i < ARRAY_COUNT(values)) CreatorPrint(108, y, values[i]);
     }
-    CreatorPrint(0, 128, CreatorLang(COMPOUND_STRING("* Integracion pendiente"), COMPOUND_STRING("* Integration pending")));
+    CreatorPrint(0, 128, CreatorLang(COMPOUND_STRING("+ Integracion pendiente"), COMPOUND_STRING("+ Integration pending")));
     CreatorFlush();
 }
 
@@ -1447,7 +1447,7 @@ static void CreatorDrawSeed(void)
     {
         glyph[0] = sSeedGlyphs[sSeedDraft[i]];
         CreatorPrint(8 + i * 12, 32, glyph);
-        CreatorPrint(8 + i * 12, 44, i == sSeedPos ? COMPOUND_STRING("^") : COMPOUND_STRING("-"));
+        CreatorPrint(8 + i * 12, 44, i == sSeedPos ? COMPOUND_STRING(">") : COMPOUND_STRING("-"));
     }
     CreatorPrint(4, 65, CreatorLang(COMPOUND_STRING("Arriba/abajo: caracter"), COMPOUND_STRING("Up/down: character")));
     CreatorPrint(4, 79, CreatorLang(COMPOUND_STRING("Izq/der: posicion"), COMPOUND_STRING("Left/right: position")));
@@ -1479,13 +1479,19 @@ static void Task_G2CreatorSeed(u8 taskId)
 
 static void CreatorDrawBoot(bool32 failed)
 {
-    u8 seed[9], count[12], *end;
+    static const u8 hex[] = _("0123456789ABCDEF");
+    u8 seed[11], count[12], *end;
+    u32 i;
     u32 total = G2_RuntimeMapCount();
     u32 ready = gGenesis2Stats.mapsReady;
     FillWindowPixelBuffer(0, PIXEL_FILL(1));
     CreatorPrint(4, 4, COMPOUND_STRING("GENESIS ENGINE 2"));
     CreatorPrint(4, 20, COMPOUND_STRING("SEED (HEX):"));
-    ConvertIntToHexStringN(seed, (s32)sCreator.seed, STR_CONV_MODE_LEADING_ZEROS, 8);
+    seed[0] = hex[0];
+    seed[1] = sSeedGlyphs[24]; /* X */
+    for (i = 0; i < 8; ++i)
+        seed[2 + i] = hex[(sCreator.seed >> (28 - 4 * i)) & 15u];
+    seed[10] = EOS;
     CreatorPrint(100, 20, seed);
     if (failed)
     {

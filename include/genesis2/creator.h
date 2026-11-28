@@ -31,6 +31,7 @@ void G2Creator_FinishNewGame(void);
 void G2Creator_WriteConfig(struct SaveBlock4 *block);
 bool32 G2Creator_TerrainLocked(void);
 bool32 G2Creator_TerrainIsNative(void);
+bool32 G2Creator_IsHard(void);
 /* Requested features: consumers must enforce these at their own boundaries.
  * Legacy saves return all bits set. Not a claim that a consumer is installed. */
 u8 G2Creator_GetFeatureFlags(void);
