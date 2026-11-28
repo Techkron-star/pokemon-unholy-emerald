@@ -196,3 +196,5 @@
 - [Genesis 2: compositor y topología piloto](GENESIS2_TOPOLOGY.md)
 
 - [Genesis World Creator: configuración y generación inicial](GENESIS_WORLD_CREATOR.md)
+
+- [Genesis2: regiones ecológicas, Creator y caché persistente](GENESIS2_LIVING_WORLD.md)

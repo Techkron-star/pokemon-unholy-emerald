@@ -190,7 +190,7 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
     if (e->phase == G2_PLAN_INIT)
     {
         uint8_t flags = 0;
-        s->position[k] = m->geography ? (uint16_t)(k%m->width) : G2_NO_NODE;
+        s->position[k] = (uint16_t)(m->geography ? k%m->width : G2_NO_NODE);
         if (Soft(m,k))
         {
             flags = G2_SOFT; ++p->softCells;

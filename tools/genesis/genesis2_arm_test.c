@@ -4,6 +4,8 @@
 #include <mgba/core/timing.h>
 #include <mgba/gba/core.h>
 #include <mgba/internal/gba/gba.h>
+#include <mgba/internal/gba/gbax-savx-bridge.h>
+#include <mgba-util/vfs.h>
 #include "genesis2/world.h"
 #include "genesis2/assets.generated.h"
 #include <assert.h>
@@ -47,9 +49,9 @@ static void arguments(uint32_t a,uint32_t b,uint32_t c,uint32_t d,uint32_t e)
 int main(int argc,char **argv)
 {
     setvbuf(stdout,NULL,_IOLBF,0);
-    assert(argc==25);
-    uint32_t s[23];
-    for(unsigned i=0;i<23;++i)s[i]=(uint32_t)strtoul(argv[i+2],NULL,16);
+    assert(argc==26);
+    uint32_t s[24];
+    for(unsigned i=0;i<24;++i)s[i]=(uint32_t)strtoul(argv[i+2],NULL,16);
     /* stats,start,tick,apply,commit,load,save1ptr,save2ptr,save3ptr,
      * save1,save2,save3,mapHeader,backup,backupData,mapGroups,rng */
     core=GBACoreCreate(); assert(core && core->init(core));
@@ -59,6 +61,10 @@ int main(int argc,char **argv)
      * configuration before measuring guest code, rather than reset defaults. */
     core->busWrite16(core,0x04000204,0x40B4);
     core->busWrite16(core,0x04000208,0);
+    if (((struct GBA *)core->board)->memory.gbax) {
+        uint32_t identity=0;core->checksum(core,&identity,mCHECKSUM_CRC32);
+        assert(GBAXSaveAttach(&((struct GBA *)core->board)->memory,VFileMemChunk(NULL,0),VFileMemChunk(NULL,0),identity));
+    }
     write32(s[6],s[9]); write32(s[7],s[10]); write32(s[8],s[11]);
     write32(s[16],getenv("G2_ARM_SEED")?(uint32_t)strtoul(getenv("G2_ARM_SEED"),NULL,0):0x12345678);
     call(s[1]);
@@ -82,8 +88,11 @@ int main(int argc,char **argv)
     assert(read32(s[0]+32)==3 && read32(s[0]+4)==sizeof(sG2Maps)/sizeof(sG2Maps[0]));
     uint32_t seed=read32(s[0]);
     call(s[4]);
-    call(s[5]); /* validated saved identity rebuilds exactly the same world */
-    assert(read32(s[0])==seed && read32(s[0]+32)==2);
+    assert(read32(s[0]+48)==1); /* SDK committed cache, not a standard flash save. */
+    uint32_t restoreCycles=call(s[5]);
+    assert(read32(s[0])==seed && read32(s[0]+32)==3 && read32(s[0]+48)==2);
+    assert(read32(s[0]+8)==0); /* No generation ticks on Continue. */
+    printf("PASS persistent cache: native SDK/DMA restore %.3f ms, zero generation ticks\n",restoreCycles*1000.0/16777216.0);
     while(read32(s[0]+32)==2) call(s[2]);
     uint32_t maxApply=0, changed=0,expectedHits=0,moduleTests=0;
     for(unsigned i=1;i<sizeof(sG2Maps)/sizeof(sG2Maps[0]);++i) {
@@ -197,6 +206,15 @@ int main(int argc,char **argv)
     fprintf(stderr,"ARM profile: %u ticks, maxTick %.3fms, maxApply %.3fms\n",ticks,maxTick*1000.0/16777216.0,maxApply*1000.0/16777216.0);
     assert(maxTick < 167772); /* <10 ms: intro/UI keeps the rest of a frame */
     assert(maxApply < 100000);
+    /* A foreign SAVX owner remains untouched; the world can regenerate. */
+    struct GBAMemory *memory=&((struct GBA *)core->board)->memory;
+    GBAXSaveWriteRegister(memory,GBAX_SAVX_MMIO+8,GBAX_SAVX_CMD_LOAD);
+    core->busWrite32(core,GBAX_SAVX_STAGE,0xF00DBAADu);
+    GBAXSaveWriteRegister(memory,GBAX_SAVX_MMIO+8,GBAX_SAVX_CMD_COMMIT);
+    assert(GBAXSaveReadRegister(memory,GBAX_SAVX_MMIO+4)==GBAX_SAVX_COMMITTED);
+    write32(s[0]+48,0);call(s[23]);
+    assert(read32(s[0]+48)==4 && read32(GBAX_SAVX_STAGE)==0xF00DBAADu);
+    call(s[5]);assert(read32(s[0]+32)==2 && read32(s[0]+48)==3);
     /* A damaged identity is rejected, never reinitialized or overwritten. */
     core->busWrite8(core,s[11]+4+12+1040+4,0xFF);
     call(s[5]);

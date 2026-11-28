@@ -6,6 +6,7 @@ void G2_StartConfiguredWorld(u32 seed, bool32 nativeTerrain);
 void G2_CancelNewGame(void);
 bool32 G2_RuntimeSucceeded(void);
 u32 G2_RuntimeMapCount(void);
+bool32 G2_StorePreparedCache(void);
 void G2_CommitNewGame(void);
 void G2_LoadWorld(void);
 void G2_RuntimeTick(void);
@@ -24,6 +25,7 @@ struct G2_RuntimeStats {
     u32 seed, mapsReady, ticks, maxTickVBlanks, cacheHits, cacheMisses;
     u32 publishedCells, maxPublishVBlanks, status;
     u32 workUnits, phase, current;
+    u32 cacheStatus; /* 1 stored, 2 restored, 3 miss, 4 foreign owner, 5 I/O */
 };
 extern struct G2_RuntimeStats gGenesis2Stats;
 #endif

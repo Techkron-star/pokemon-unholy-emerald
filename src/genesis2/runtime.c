@@ -4,6 +4,7 @@
 #include "genesis2/world.h"
 #include "genesis2/visuals.h"
 #include "genesis2/fauna.h"
+#include "genesis2/cache.h"
 #include "genesis_route_first.h"
 #include "gbax/gbax.h"
 #include "main.h"
@@ -19,13 +20,15 @@
 
 #define G2_RECORD_MAGIC 0x47325731u
 #define G2_TICK_UNITS 2048u
-#define G2_TICK_SCANLINES 80u /* ~6 ms plus one bounded two-unit batch */
+#define G2_TICK_SCANLINES 64u /* ~4.7 ms plus one bounded two-unit batch */
 /* Sole root owner. Other engines must reserve siblings through this owner,
  * never start independent arenas at WORK_BASE. SAVX is never scratch. */
 struct G2_Runtime {
     GBAXArena root, genesis;
     struct G2_World world;
     struct G2_Entry entries[ARRAY_COUNT(sG2Maps)];
+    void *storage;
+    u32 storageBytes;
 };
 struct G2_Record { u32 magic, version, catalogVersion, seed; };
 STATIC_ASSERT(UNHOLY_SAVE4_GENESIS_OFFSET + sizeof(struct G2_Record)
@@ -85,10 +88,74 @@ static void BeginWorld(u32 seed)
     sRuntime->root = root;
     tiles = GBAXAlloc(&child, bytes, 4);
     sRuntime->genesis = child;
+    sRuntime->storage=tiles;
+    sRuntime->storageBytes=bytes;
     if (!tiles || !G2_Begin(&sRuntime->world, sG2Maps, ARRAY_COUNT(sG2Maps),
                            sRuntime->entries, tiles, bytes, seed))
     { sRuntime = NULL; return; }
     gGenesis2Stats.status = 2;
+}
+
+static bool32 CopyCache(const GBAXInfo *info,void *destination,const void *source,u32 bytes)
+{
+    u8 *d=destination;const u8 *s=source;
+    while (bytes>=4u)
+    {
+        u32 words=min(bytes/4u,65536u);
+        if (!GBAXCopy32(info,d,s,words)) return FALSE;
+        d+=words*4u;s+=words*4u;bytes-=words*4u;
+    }
+    while (bytes--) *d++=*s++;
+    return TRUE;
+}
+
+bool32 G2_StorePreparedCache(void)
+{
+    GBAXInfo info;
+    struct G2_CacheHeader *header;
+    u32 status,prefix,total;
+    if (!sRuntime || !G2_Complete(&sRuntime->world) || sRuntime->world.failed) return FALSE;
+    if (gGenesis2Stats.cacheStatus==1 || gGenesis2Stats.cacheStatus==2) return TRUE;
+    if (!GBAXDetect(&info) || !GBAXHas(&info,GBAX_CAP_SAVX)) return FALSE;
+    status=GBAXLoadSave(&info);
+    if (status!=GBAX_SDK_EMPTY && status!=GBAX_SDK_LOADED)
+    { gGenesis2Stats.cacheStatus=5;return FALSE; }
+    prefix=G2_CachePrefixBytes(&sRuntime->world);
+    total=prefix+sRuntime->storageBytes;
+    header=GBAXSaveBuffer(&info,0,total);
+    if (!header) { gGenesis2Stats.cacheStatus=5;return FALSE; }
+    /* This version owns only its private cache. Never replace payloads owned
+     * by another engine or an unknown future directory format. */
+    if (status==GBAX_SDK_LOADED && (header->magic!=G2_CACHE_MAGIC || header->format!=G2_CACHE_VERSION))
+    { gGenesis2Stats.cacheStatus=4;return FALSE; }
+    if (!G2_CacheWriteMetadata(&sRuntime->world,header,total)
+        || !CopyCache(&info,(u8 *)header+prefix,sRuntime->storage,sRuntime->storageBytes)
+        || GBAXCommitSave(&info)!=GBAX_SDK_COMMITTED)
+    { gGenesis2Stats.cacheStatus=5;return FALSE; }
+    gGenesis2Stats.cacheStatus=1;
+    return TRUE;
+}
+
+static void RestorePreparedCache(void)
+{
+    GBAXInfo info;
+    const struct G2_CacheHeader *header;
+    u32 prefix;
+    if (!sRuntime || !GBAXDetect(&info) || !GBAXHas(&info,GBAX_CAP_SAVX)) return;
+    if (GBAXLoadSave(&info)!=GBAX_SDK_LOADED)
+    { gGenesis2Stats.cacheStatus=3;return; }
+    header=GBAXSaveBuffer(&info,0,GBAX_ABI_STAGE_SIZE);
+    if (!header || !G2_CacheCheck(&sRuntime->world,header,GBAX_ABI_STAGE_SIZE))
+    { gGenesis2Stats.cacheStatus=3;return; }
+    prefix=G2_CachePrefixBytes(&sRuntime->world);
+    if (!CopyCache(&info,sRuntime->storage,(const u8 *)header+prefix,sRuntime->storageBytes))
+    { gGenesis2Stats.cacheStatus=5;return; }
+    G2_CachePublish(&sRuntime->world,header);
+    gGenesis2Stats.mapsReady=sRuntime->world.mapCount;
+    gGenesis2Stats.current=sRuntime->world.mapCount;
+    gGenesis2Stats.phase=G2_READY;
+    gGenesis2Stats.status=3;
+    gGenesis2Stats.cacheStatus=2;
 }
 
 void G2_CancelNewGame(void)
@@ -142,6 +209,7 @@ void G2_CommitNewGame(void)
         UnholySave4_Commit();
     }
     sIntroPending = FALSE;
+    G2_StorePreparedCache();
 }
 
 void G2_LoadWorld(void)
@@ -163,6 +231,7 @@ void G2_LoadWorld(void)
         return;
     }
     BeginWorld(record->seed);
+    RestorePreparedCache();
 }
 
 static u32 ScanClock(void)

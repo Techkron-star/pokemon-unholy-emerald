@@ -568,6 +568,7 @@ static void Task_GenesisContinue(u8 taskId)
     {
         if (!gTasks[taskId].data[0])
         {
+            G2_StorePreparedCache();
             gTasks[taskId].data[0] = 1;
             BeginNormalPaletteFade(PALETTES_ALL, 0, 0, 16, RGB_BLACK);
         }
