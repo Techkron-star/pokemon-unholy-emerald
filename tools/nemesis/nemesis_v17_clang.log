@@ -1,0 +1,49 @@
+clang -std=c99 -O2 -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic -Werror legacy/nemesis_archetypes.c legacy/nemesis_builder.c legacy/nemesis_counter.c legacy/nemesis_database.c legacy/nemesis_demo_data.c legacy/nemesis_optimizer.c legacy/nemesis_planner.c legacy/nemesis_profiles.c legacy/nemesis_progression.c legacy/nemesis_rng.c legacy/nemesis_roles.c legacy/nemesis_synergy.c legacy/nemesis_tactics.c legacy/nemesis_validator.c adaptive/nemesis_v14.c adaptive/nemesis_v15.c adaptive/nemesis_v16.c nemesis_v17.c test_v17.c -o test_v17
+make -C legacy CC=clang test
+make[1]: Entering directory '/mnt/data/nemesis_v17/legacy'
+clang -std=c99 -O2 -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic -Werror nemesis_rng.c nemesis_profiles.c nemesis_database.c nemesis_archetypes.c nemesis_roles.c nemesis_optimizer.c nemesis_builder.c nemesis_synergy.c nemesis_counter.c nemesis_validator.c nemesis_planner.c nemesis_tactics.c nemesis_progression.c nemesis_demo_data.c test_nemesis.c -o test_nemesis
+clang -std=c99 -O2 -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic -Werror nemesis_rng.c nemesis_profiles.c nemesis_database.c nemesis_archetypes.c nemesis_roles.c nemesis_optimizer.c nemesis_builder.c nemesis_synergy.c nemesis_counter.c nemesis_validator.c nemesis_planner.c nemesis_tactics.c nemesis_progression.c nemesis_demo_data.c test_tactics.c -o test_tactics
+./test_nemesis
+Baton Pass: 0, first=545, second=373
+FEAR: 0, first=19
+Dual screens: 0
+Toxic stall: 0
+Rain: 0
+Perish trap: 0
+1000 configs x2: normal=813 fallback=187 failed=0; archetype mask=23f028e7f; failures=0
+./test_tactics
+Baton Pass: generated team -> setup -> transfer -> attack
+FEAR: Sash -> Endeavor -> priority KO (fixture)
+Dual Screens: distinct effects applied
+Perish Trap: trap -> song -> exit
+Stall: toxic -> recovery
+1844 checks; 0 failures
+make[1]: Leaving directory '/mnt/data/nemesis_v17/legacy'
+make -C adaptive CC=clang test
+make[1]: Entering directory '/mnt/data/nemesis_v17/adaptive'
+clang -std=c99 -O2 -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic -Werror nemesis_v14.c test_v14.c -o test_v14
+clang -std=c99 -O2 -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic -Werror nemesis_v15.c test_v15.c -o test_v15
+clang -std=c99 -O2 -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic -Werror nemesis_v14.c nemesis_v15.c nemesis_v16.c test_v16.c -o test_v16
+./test_v14
+PASS: 1000 randomized risk scenarios vs exhaustive oracle
+PASS: predictor, memory, risk, sacrifice, chain, stamina
+Model=268 Memory=130 Duel=78 bytes (host ABI)
+./test_v15
+IV-B: joint cases, profiles, extensions and 1000 deterministic scenarios passed
+Host sizes: candidate=12 list=770 pair=52 profile=11
+./test_v16
+PASS threat, focus healing, Disable, legality, duplicate events, lifecycle
+PASS Genesis pool and portable config, corruption detection
+PASS atomic team staging and rollback
+PASS 100000 configuration round trips (not team generation)
+sizeof N16Runtime=864 N16Threat=452
+make[1]: Leaving directory '/mnt/data/nemesis_v17/adaptive'
+./test_v17
+PASS 100000 deterministic team selections + constraints and impossible pool
+PASS 100 full fixture builds twice (singles/doubles) + world match and profiles
+N17Workspace: 3844 bytes (PC)
+clang -std=c99 -O2 -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic -Werror -g -fsanitize=address,undefined -fno-sanitize-recover=all legacy/nemesis_archetypes.c legacy/nemesis_builder.c legacy/nemesis_counter.c legacy/nemesis_database.c legacy/nemesis_demo_data.c legacy/nemesis_optimizer.c legacy/nemesis_planner.c legacy/nemesis_profiles.c legacy/nemesis_progression.c legacy/nemesis_rng.c legacy/nemesis_roles.c legacy/nemesis_synergy.c legacy/nemesis_tactics.c legacy/nemesis_validator.c adaptive/nemesis_v14.c adaptive/nemesis_v15.c adaptive/nemesis_v16.c nemesis_v17.c test_v17.c -o test_v17_san
+./test_v17_san
+PASS 100000 deterministic team selections + constraints and impossible pool
+PASS 100 full fixture builds twice (singles/doubles) + world match and profiles
+N17Workspace: 3844 bytes (PC)

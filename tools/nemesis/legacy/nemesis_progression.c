@@ -1,0 +1,3 @@
+#include "nemesis_progression.h"
+NemesisDifficultyScaling NemesisProgression_ForDifficulty(u8 d,u8 rebirth){NemesisDifficultyScaling s;u16 v;if(d>100)d=100;s.ev_optimization=d;s.moveset_quality=(u8)(30u+70u*d/100u);s.item_quality=s.moveset_quality;s.nature_quality=d;s.iv_quality=d;v=(u16)((u16)d+(u16)rebirth*10u);s.plan_sophistication=(u8)(v>100?100:v);s.ai_budget=(u8)(1u+3u*d/100u);s.allow_malicious=(u8)(d>=55);s.switch_willingness=d;s.archetype_diversity=s.moveset_quality;s.level_exceptions=(u8)(d>=55);s.set_mode=(u8)(d==100);return s;}
+u16 NemesisProgression_LevelForTrainer(u8 d,u16 base){u32 v=(u32)base+(d>100?100u:d)*6u/100u;return (u16)(v>100?100:v?v:1);}

@@ -1,0 +1,51 @@
+gcc -std=c99 -O2 -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic -Werror nemesis_rng.c nemesis_profiles.c nemesis_database.c nemesis_archetypes.c nemesis_roles.c nemesis_optimizer.c nemesis_builder.c nemesis_synergy.c nemesis_counter.c nemesis_validator.c nemesis_planner.c nemesis_tactics.c nemesis_progression.c nemesis_demo_data.c test_nemesis.c -o test_nemesis
+gcc -std=c99 -O2 -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic -Werror nemesis_rng.c nemesis_profiles.c nemesis_database.c nemesis_archetypes.c nemesis_roles.c nemesis_optimizer.c nemesis_builder.c nemesis_synergy.c nemesis_counter.c nemesis_validator.c nemesis_planner.c nemesis_tactics.c nemesis_progression.c nemesis_demo_data.c test_tactics.c -o test_tactics
+./test_nemesis
+Baton Pass: 0, first=545, second=373
+FEAR: 0, first=19
+Dual screens: 0
+Toxic stall: 0
+Rain: 0
+Perish trap: 0
+1000 configs x2: normal=813 fallback=187 failed=0; archetype mask=23f028e7f; failures=0
+./test_tactics
+Baton Pass: generated team -> setup -> transfer -> attack
+FEAR: Sash -> Endeavor -> priority KO (fixture)
+Dual Screens: distinct effects applied
+Perish Trap: trap -> song -> exit
+Stall: toxic -> recovery
+1844 checks; 0 failures
+clang -std=c99 -O2 -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic -Werror nemesis_rng.c nemesis_profiles.c nemesis_database.c nemesis_archetypes.c nemesis_roles.c nemesis_optimizer.c nemesis_builder.c nemesis_synergy.c nemesis_counter.c nemesis_validator.c nemesis_planner.c nemesis_tactics.c nemesis_progression.c nemesis_demo_data.c test_nemesis.c -o test_nemesis
+clang -std=c99 -O2 -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic -Werror nemesis_rng.c nemesis_profiles.c nemesis_database.c nemesis_archetypes.c nemesis_roles.c nemesis_optimizer.c nemesis_builder.c nemesis_synergy.c nemesis_counter.c nemesis_validator.c nemesis_planner.c nemesis_tactics.c nemesis_progression.c nemesis_demo_data.c test_tactics.c -o test_tactics
+./test_nemesis
+Baton Pass: 0, first=545, second=373
+FEAR: 0, first=19
+Dual screens: 0
+Toxic stall: 0
+Rain: 0
+Perish trap: 0
+1000 configs x2: normal=813 fallback=187 failed=0; archetype mask=23f028e7f; failures=0
+./test_tactics
+Baton Pass: generated team -> setup -> transfer -> attack
+FEAR: Sash -> Endeavor -> priority KO (fixture)
+Dual Screens: distinct effects applied
+Perish Trap: trap -> song -> exit
+Stall: toxic -> recovery
+1844 checks; 0 failures
+clang -std=c99 -O2 -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all nemesis_rng.c nemesis_profiles.c nemesis_database.c nemesis_archetypes.c nemesis_roles.c nemesis_optimizer.c nemesis_builder.c nemesis_synergy.c nemesis_counter.c nemesis_validator.c nemesis_planner.c nemesis_tactics.c nemesis_progression.c nemesis_demo_data.c test_nemesis.c -o test_nemesis_san
+clang -std=c99 -O2 -Wall -Wextra -Wconversion -Wshadow -Wstrict-prototypes -Wmissing-prototypes -Wpedantic -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all nemesis_rng.c nemesis_profiles.c nemesis_database.c nemesis_archetypes.c nemesis_roles.c nemesis_optimizer.c nemesis_builder.c nemesis_synergy.c nemesis_counter.c nemesis_validator.c nemesis_planner.c nemesis_tactics.c nemesis_progression.c nemesis_demo_data.c test_tactics.c -o test_tactics_san
+./test_nemesis_san
+Baton Pass: 0, first=545, second=373
+FEAR: 0, first=19
+Dual screens: 0
+Toxic stall: 0
+Rain: 0
+Perish trap: 0
+1000 configs x2: normal=813 fallback=187 failed=0; archetype mask=23f028e7f; failures=0
+./test_tactics_san
+Baton Pass: generated team -> setup -> transfer -> attack
+FEAR: Sash -> Endeavor -> priority KO (fixture)
+Dual Screens: distinct effects applied
+Perish Trap: trap -> song -> exit
+Stall: toxic -> recovery
+1844 checks; 0 failures
