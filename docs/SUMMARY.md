@@ -194,3 +194,5 @@
 - [Genesis 2: preparación inicial y transiciones](GENESIS2_RUNTIME.md)
 
 - [Genesis 2: compositor y topología piloto](GENESIS2_TOPOLOGY.md)
+
+- [Genesis World Creator: configuración y generación inicial](GENESIS_WORLD_CREATOR.md)
