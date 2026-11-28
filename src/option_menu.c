@@ -5,6 +5,7 @@
 #include "constants/flags.h"
 #include "option_menu.h"
 #include "genesis_route_first.h"
+#include "genesis2/creator.h"
 #include "bg.h"
 #include "gpu_regs.h"
 #include "international_string_util.h"
@@ -640,6 +641,7 @@ static u8 GenesisTerrain_ProcessInput(u8 selection)
 {
     if (JOY_NEW(DPAD_LEFT | DPAD_RIGHT))
     {
+        if (G2Creator_TerrainLocked()) return selection;
         selection = selection == GENESIS_TERRAIN_NATIVE ? GENESIS_TERRAIN_BALANCED : GENESIS_TERRAIN_NATIVE;
         sArrowPressed = TRUE;
     }

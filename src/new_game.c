@@ -1,5 +1,6 @@
 #include "global.h"
 #include "genesis2/runtime.h"
+#include "genesis2/creator.h"
 #include "clock.h"
 #include "new_game.h"
 #include "random.h"
@@ -181,6 +182,7 @@ void NewGameInitData(void)
     ClearSav1();
     ClearSav3();
     G2_CommitNewGame();
+    G2Creator_ApplyOptions();
     ClearAllMail();
     gSaveBlock2Ptr->specialSaveWarpFlags = 0;
     gSaveBlock2Ptr->gcnLinkFlags = 0;
@@ -235,6 +237,7 @@ void NewGameInitData(void)
     ResetTrainerTowerResults();
     ResetContestLinkResults();
     SetCurrentDifficultyLevel(DIFFICULTY_NORMAL);
+    G2Creator_FinishNewGame();
     ResetItemFlags();
     ResetDexNav();
     ClearFollowerNPCData();
