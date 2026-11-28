@@ -1486,6 +1486,7 @@ static void CreatorDrawBoot(bool32 failed)
     u32 ready = gGenesis2Stats.mapsReady;
     FillWindowPixelBuffer(0, PIXEL_FILL(1));
     CreatorPrint(4, 4, COMPOUND_STRING("GENESIS ENGINE 2"));
+    FillWindowPixelRect(0, PIXEL_FILL(3), 4, 15, 210, 1);
     CreatorPrint(4, 20, COMPOUND_STRING("SEED (HEX):"));
     seed[0] = hex[0];
     seed[1] = sSeedGlyphs[24]; /* X */
@@ -1503,7 +1504,9 @@ static void CreatorDrawBoot(bool32 failed)
     {
         CreatorPrint(4, 44, CreatorLang(COMPOUND_STRING("Mundo preparado"), COMPOUND_STRING("World ready")));
         CreatorPrint(4, 102, CreatorLang(COMPOUND_STRING("A: empezar aventura"), COMPOUND_STRING("A: start adventure")));
+        FillWindowPixelRect(0, PIXEL_FILL(3), 3, 74, 212, 10);
         FillWindowPixelRect(0, PIXEL_FILL(2), 4, 75, 210, 8);
+        CreatorPrint(190, 60, COMPOUND_STRING("100%"));
     }
     else
     {
@@ -1512,7 +1515,15 @@ static void CreatorDrawBoot(bool32 failed)
         end = StringCopy(end, COMPOUND_STRING("/"));
         ConvertUIntToDecimalStringN(end, total, STR_CONV_MODE_LEFT_ALIGN, 3);
         CreatorPrint(4, 60, count);
-        FillWindowPixelRect(0, PIXEL_FILL(3), 4, 75, 210, 8);
+        if (total)
+        {
+            u8 pct[5];
+            end = ConvertUIntToDecimalStringN(pct, 100 * min(ready, total) / total, STR_CONV_MODE_LEFT_ALIGN, 3);
+            StringCopy(end, COMPOUND_STRING("%"));
+            CreatorPrint(190, 60, pct);
+        }
+        FillWindowPixelRect(0, PIXEL_FILL(3), 3, 74, 212, 10);
+        FillWindowPixelRect(0, PIXEL_FILL(1), 4, 75, 210, 8);
         if (total && ready) FillWindowPixelRect(0, PIXEL_FILL(2), 4, 75, 210 * min(ready,total) / total, 8);
         CreatorPrint(4, 102, CreatorLang(COMPOUND_STRING("B: cancelar"), COMPOUND_STRING("B: cancel")));
     }
