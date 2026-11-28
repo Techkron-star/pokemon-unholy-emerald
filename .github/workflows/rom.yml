@@ -34,7 +34,7 @@ jobs:
       - name: Instalar toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends binutils-arm-none-eabi gcc-arm-none-eabi libnewlib-arm-none-eabi libpng-dev python3
+          sudo apt-get install -y --no-install-recommends binutils-arm-none-eabi gcc-arm-none-eabi libnewlib-arm-none-eabi libpng-dev python3 python3-pil
 
       - name: Verificar generador de rutas seguro
         run: |
@@ -59,6 +59,10 @@ jobs:
           make -C tools/genesis genesis2-asan
           make -C tools/genesis genesis2-topology-test
           make -C tools/genesis genesis2-topology-asan
+          make -C tools/genesis genesis2-climate-test genesis2-fauna-test genesis2-geography-test genesis2-cache-test
+          python3 tools/genesis/genesis2_creator_test.py --sanitize
+          python3 tools/genesis/genesis2_visuals_test.py
+          python3 tools/genesis/genesis2_fauna_adapter_test.py --sanitize
 
       - name: Compilar
         run: make GBAX=1 -j$(nproc) -O all
@@ -72,6 +76,7 @@ jobs:
             -DBUILD_GL=OFF -DBUILD_GLES2=OFF -DBUILD_GLES3=OFF -DDISABLE_DEPS=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/genesis-gbax-build" --target mgba_libretro -j2
           python3 tools/genesis/genesis2_arm_test.py --core "$RUNNER_TEMP/genesis-gbax-build/mgba_libretro.so"
+          python3 tools/genesis/genesis2_boot_test.py --core "$RUNNER_TEMP/genesis-gbax-build/mgba_libretro.so"
 
       - name: Subir informe cromatico
         uses: actions/upload-artifact@v4

@@ -168,6 +168,7 @@ void InitTrainerHillMap(void)
 static void InitMapLayoutData(const struct MapHeader *mapHeader)
 {
     const struct MapLayout *mapLayout = mapHeader->mapLayout;
+    const u16 *prepared=G2_MapSourceForLoad(mapHeader);
     CpuFastFill16(MAPGRID_UNDEFINED, sBackupMapData, sizeof(sBackupMapData));
 
     gBackupMapLayout.map = sBackupMapData;
@@ -177,7 +178,7 @@ static void InitMapLayoutData(const struct MapHeader *mapHeader)
     if (gBackupMapLayout.width * gBackupMapLayout.height > MAX_MAP_DATA_SIZE)
         return;
 
-    InitBackupMapLayoutData(mapLayout->map, mapLayout->width, mapLayout->height);
+    InitBackupMapLayoutData(prepared ? prepared : mapLayout->map, mapLayout->width, mapLayout->height);
     InitBackupMapLayoutConnections(mapHeader);
 #if GENESIS_WORLD_TEST_ENABLED
     // Test-only overlay after native grid and connection initialization.
@@ -245,7 +246,8 @@ static void FillConnection(s32 x, s32 y, const struct MapHeader *connectedMapHea
     s32 mapWidth;
 
     mapWidth = connectedMapHeader->mapLayout->width;
-    src = &connectedMapHeader->mapLayout->map[mapWidth * y2 + x2];
+    src = G2_ConnectionMapSource(connectedMapHeader);
+    src += mapWidth * y2 + x2;
     dest = &gBackupMapLayout.map[gBackupMapLayout.width * y + x];
 
     for (i = 0; i < height; i++)

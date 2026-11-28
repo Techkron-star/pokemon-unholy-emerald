@@ -55,6 +55,12 @@ size_t G2_StorageBytes(const struct G2_Map *maps, uint32_t count)
         if (!G2_MapValid(&maps[i])) return 0;
         n = (size_t)maps[i].width * maps[i].height;
         total = (total + 3u) & ~(size_t)3u;
+        if (maps[i].geography)
+            total += (((size_t)maps[i].width + ((uint32_t)maps[i].worldX & 7u) + 7u) / 8u+1u)
+                   * ((((size_t)maps[i].height + ((uint32_t)maps[i].worldY & 7u) + 7u) / 8u)+1u)
+                   * sizeof(struct G2_ClimateSample);
+        total = (total + 3u) & ~(size_t)3u;
+        if (maps[i].geography) total+=(n+3u)&~(size_t)3u;
         if (G2_HasTopology(&maps[i]))
         {
             size_t plan = n + (n & 1u) + n * 6u + (n / 4u) * sizeof(struct G2_Placement);
@@ -62,7 +68,7 @@ size_t G2_StorageBytes(const struct G2_Map *maps, uint32_t count)
             if (plan > SIZE_MAX - total) return 0;
             total += plan;
         }
-        n *= sizeof(uint16_t) + sizeof(struct G2_Edit);
+        n *= sizeof(uint16_t) * 2u + sizeof(struct G2_Edit);
         if (n > SIZE_MAX - total) return 0;
         total += n;
     }
@@ -119,9 +125,21 @@ int G2_Begin(struct G2_World *w, const struct G2_Map *maps, uint32_t count,
         size_t n = (size_t)maps[i].width * maps[i].height;
         offset = (offset + 3u) & ~(size_t)3u;
         memset(e, 0, sizeof(*e));
+        e->seed = seed;
+        if (maps[i].geography)
+        {
+            e->climateWidth = (uint16_t)((maps[i].width + ((uint32_t)maps[i].worldX & 7u) + 7u) / 8u+1u);
+            e->climateHeight = (uint16_t)((maps[i].height + ((uint32_t)maps[i].worldY & 7u) + 7u) / 8u+1u);
+            e->climates = (struct G2_ClimateSample *)((uint8_t *)storage + offset);
+            offset += (size_t)e->climateWidth * e->climateHeight * sizeof(*e->climates);
+            offset = (offset + 3u) & ~(size_t)3u;
+            e->biomes=(uint8_t *)storage+offset;
+            offset+=(n+3u)&~(size_t)3u;
+        }
         e->tiles = (uint16_t *)((uint8_t *)storage + offset);
-        e->edits = (struct G2_Edit *)(e->tiles + n);
-        offset += n * (sizeof(uint16_t) + sizeof(struct G2_Edit));
+        e->appearance = e->tiles + n;
+        e->edits = (struct G2_Edit *)(e->appearance + n);
+        offset += n * (sizeof(uint16_t) * 2u + sizeof(struct G2_Edit));
         if (G2_HasTopology(&maps[i]))
         {
             e->plan.flags = (uint8_t *)storage + offset;
@@ -195,6 +213,7 @@ static int CellValid(const struct G2_Map *m, const struct G2_Entry *e, uint32_t 
     if (k == e->encounterAnchor && value != old) return 0;
     if (e->plan.owner && e->plan.owner[k]) return G2_ModuleCellValid(m,e,k,value);
     if (value == old) return 1;
+    if (m->geography) return G2_GroundValue(m,k,value);
     /* Exact movement-equivalence proof for this catalog: only passable
      * normal floors/encounter grass, identical collision and elevation.
      * Water, bridges, ledges, bike, scripted terrain never enter the set. */
@@ -217,7 +236,7 @@ uint32_t G2_Tick(struct G2_World *w, uint32_t budget)
         struct G2_Entry *e = &w->entries[w->current];
         uint32_t cells = (uint32_t)m->width * m->height, k = e->cursor;
         uint32_t cost;
-        if (e->phase == G2_QUEUED) { e->phase = G2_RENDER; e->cursor = k = 0; }
+        if (e->phase == G2_QUEUED) { e->phase = e->climates ? G2_CLIMATE : G2_RENDER; e->cursor = k = 0; }
         /* Weighted deterministic budget: protected copies are much cheaper
          * than climate sampling. Never waste an entire frame on 32 copies.
          * One unit = 16 credits; native measurements calibrate the weights. */
@@ -225,16 +244,35 @@ uint32_t G2_Tick(struct G2_World *w, uint32_t budget)
             ? ((m->editable[k / 8u] & (1u << (k % 8u))) ? 16u : 4u)
             : e->phase == G2_VALIDATE ? 8u : 4u;
         if (cost > limit - credits) break;
-        if (e->phase >= G2_PLAN_INIT && e->phase <= G2_PLAN_FALLBACK)
+        if (e->phase == G2_CLIMATE)
+        {
+            int32_t x = m->worldX - (int32_t)((uint32_t)m->worldX & 7u) + (int32_t)(k % e->climateWidth * 8u);
+            int32_t y = m->worldY - (int32_t)((uint32_t)m->worldY & 7u) + (int32_t)(k / e->climateWidth * 8u);
+            if (!m->geography->atlas || !m->geography->atlas->seamCount
+                || !G2_AtlasClimateAt(w->seed,m->geography->atlas,x-m->worldX,y-m->worldY,&e->climates[k]))
+                G2_ClimateSampleAt(w->seed,x,y,&e->climates[k]);
+            if (++e->cursor == (uint32_t)e->climateWidth * e->climateHeight)
+            { e->cursor = 0; e->phase = G2_RENDER; }
+        }
+        else if (e->phase >= G2_PLAN_INIT && e->phase <= G2_PLAN_FALLBACK)
         {
             G2_PlanStep(w,e,m);
             if (e->phase == G2_FAILED) { ++w->failed; ++w->current; }
         }
         else if (e->phase == G2_RENDER)
         {
+            if (e->biomes) e->biomes[k]=UINT8_MAX;
             if (e->encounterAnchor == G2_NO_NODE && (m->native[k] & G2_ID_MASK) == G2_TALL
                 && !(m->native[k] & G2_COLLISION_MASK)) e->encounterAnchor = (uint16_t)k;
-            e->tiles[k] = G2_RenderCell(m, w->seed, k);
+            e->tiles[k] = m->geography && (m->editable[k / 8u] & (1u << (k % 8u)))
+                ? G2_GroundCell(m,e,w->seed,k,
+                    !(m->geography->flags & G2_GEO_CITY)
+                    && (G2_Hash(w->seed ^ UINT32_C(0x47524153),
+                        (m->worldX + (int32_t)(k % m->width)) / 4,
+                        (m->worldY + (int32_t)(k / m->width)) / 4) & 255u) < 100u)
+                : G2_RenderCell(m, w->seed, k);
+            if (G2_GeographicCell(m,k) && m->geography->media[k]==G2_MEDIUM_DEEP)
+                e->tiles[k]=0x0613u;
             if (k == e->encounterAnchor) e->tiles[k] = m->native[k];
             if (++e->cursor == cells)
             {
@@ -250,6 +288,8 @@ uint32_t G2_Tick(struct G2_World *w, uint32_t budget)
             { e->phase = G2_FAILED; ++w->failed; ++w->current; }
             else
             {
+                e->appearance[k] = G2_VisualCell(m,e,k);
+                if (m->geography && !(value&G2_COLLISION_MASK) && (value>>12)==1u) ++e->waterCells;
                 if (value != m->native[k])
                 {
                     struct G2_Edit *edit = &e->edits[e->changed++];

@@ -4,6 +4,7 @@
 #include "field_camera.h"
 #include "field_player_avatar.h"
 #include "fieldmap.h"
+#include "genesis2/runtime.h"
 #include "event_object_movement.h"
 #include "gpu_regs.h"
 #include "menu.h"
@@ -227,6 +228,13 @@ static void DrawMetatileAt(const struct MapLayout *mapLayout, u16 offset, int x,
 {
     u16 metatileId = MapGridGetMetatileIdAt(x, y);
     const u16 *metatiles;
+    const u16 *visual=G2_VisualTilesAt(x,y,metatileId);
+
+    if (visual)
+    {
+        DrawMetatile(MapGridGetMetatileLayerTypeAt(x,y),visual,offset);
+        return;
+    }
 
     if (metatileId > NUM_METATILES_TOTAL)
         metatileId = 0;

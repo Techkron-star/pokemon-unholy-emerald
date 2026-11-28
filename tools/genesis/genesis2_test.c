@@ -64,9 +64,13 @@ int main(int argc, char **argv)
             for (k = 0; k < n; ++k)
             {
                 uint16_t old = m->native[k], now = ea[i].tiles[k];
-                assert((old & 0xF000u) == (now & 0xF000u));
+                if (!m->geography || !m->geography->regions[k])
+                {
+                    if ((old&0xF000u)!=(now&0xF000u)) fprintf(stderr,"elevation map=%u k=%u old=%04x now=%04x region=%u\n",m->mapId,k,old,now,m->geography?m->geography->regions[k]:0);
+                    assert((old & 0xF000u) == (now & 0xF000u));
+                }
                 if ((old & ~G2_ID_MASK) != (now & ~G2_ID_MASK))
-                    assert(G2_ModuleCellValid(m,&ea[i],k,now));
+                    assert(G2_ModuleCellValid(m,&ea[i],k,now) || (m->geography && G2_GroundValue(m,k,now)));
                 if (!(m->editable[k/8] & (1u << (k%8)))) assert(now == old);
             }
             if (ea[i].encounterAnchor != G2_NO_NODE)

@@ -5,6 +5,7 @@
 #include "decompress.h"
 #include "graphics.h"
 #include "main.h"
+#include "main_menu.h"
 #include "overworld.h"
 #include "palette.h"
 #include "config/quickstart.h"
@@ -85,6 +86,14 @@ static void CB2_SkipToNewGame(void)
 
     if (!UpdatePaletteFade())
     {
+        if (GAME_VERSION==VERSION_EMERALD)
+        {
+            ResetSpriteData();
+            FreeAllSpritePalettes();
+            ResetTasks();
+            G2Creator_OpenFromTitle();
+            return;
+        }
         gSaveBlock2Ptr->playerGender = SetQuickstartPlayerGender();
         const u8* textPtr = gSaveBlock2Ptr->playerGender == FEMALE ? sText_PlayerFemale : sText_PlayerMale;
         StringCopy_PlayerName(gSaveBlock2Ptr->playerName, textPtr);

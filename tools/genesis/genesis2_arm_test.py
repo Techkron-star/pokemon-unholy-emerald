@@ -22,18 +22,18 @@ build = a.core.resolve().parent
 source = Path((build/'CMakeCache.txt').read_text().split('CMAKE_HOME_DIRECTORY:INTERNAL=')[1].splitlines()[0])
 flags = (build/'CMakeFiles/mgba_libretro.dir/flags.make').read_text()
 defs = shlex.split(next(l for l in flags.splitlines() if l.startswith('C_DEFINES =')).partition('=')[2])
-symbols = {s[2]:s[0] for l in subprocess.check_output([a.nm,str(a.elf)],text=True).splitlines()
-           if len(s:=l.split())==3}
+symbols = {s[7]:s[1] for l in subprocess.check_output([a.nm.replace('nm','readelf'),'-sW',str(a.elf)],text=True).splitlines()
+           if len(s:=l.split())>=8 and s[0].endswith(':') and s[0][:-1].isdigit()}
 names = ['gGenesis2Stats','G2_StartNewGame','G2_RuntimeTick','G2_ApplyCurrentMap',
          'G2_CommitNewGame','G2_LoadWorld','gSaveBlock1Ptr','gSaveBlock2Ptr','gSaveBlock3Ptr',
          'gSaveblock1','gSaveblock2','gSaveblock3','gMapHeader','gBackupMapLayout',
          'sBackupMapData','gMapGroups','gRngValue','G2_PrepareSavedView',
-         'G2_ShouldRestoreSavedCell','G2_ReconcileCurrentModules']
+         'G2_ShouldRestoreSavedCell','G2_ReconcileCurrentModules','G2_GetHabitat','G2_VisualMetatileAt','G2_MapSourceForLoad','G2_StorePreparedCache']
 with tempfile.TemporaryDirectory() as td:
     binary = Path(td)/'genesis2-arm-test'
     subprocess.run(['cc','-O2','-std=c11',*defs,'-iquote','include',
                     '-I'+str(source/'include'),'-I'+str(build/'include'),
-                    'src/genesis2/world.c','src/genesis2/topology.c','tools/genesis/genesis2_arm_test.c',
+                    'src/genesis2/world.c','src/genesis2/topology.c','src/genesis2/geography.c','src/genesis2/climate.c','src/genesis2/atlas.c','src/genesis2/cache.c','tools/genesis/genesis2_arm_test.c',
                     '-L'+str(build),'-Wl,-rpath,'+str(build),'-l:'+a.core.name,
                     '-o',str(binary)],check=True)
     subprocess.run([str(binary),str(a.rom),*[symbols[n] for n in names]],check=True)

@@ -4,7 +4,7 @@
 #include <stdlib.h>
 int main(int argc,char **argv)
 {
-    if(argc!=4)return 2;
+    if(argc!=4 && argc!=5)return 2;
     uint32_t seed=(uint32_t)strtoul(argv[1],NULL,0),mid=(uint32_t)strtoul(argv[2],NULL,0);
     FILE *out=fopen(argv[3],"wb");
     if(!out)return 3;
@@ -21,7 +21,7 @@ int main(int argc,char **argv)
             if(entry.phase!=G2_READY)return 7;
             for(uint32_t k=0;k<(uint32_t)m->width*m->height;++k)
             {
-                uint16_t v=entry.tiles[k];
+                uint16_t v=argc==5 ? entry.appearance[k] : entry.tiles[k];
                 if(fputc(v&255,out)==EOF || fputc(v>>8,out)==EOF)return 4;
             }
             fprintf(stderr,"seed %u: %u modules, %u corridors, %u repairs, fallback %u\n",

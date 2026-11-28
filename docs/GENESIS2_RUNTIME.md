@@ -1,5 +1,8 @@
 # Genesis 2 — preparación inicial y transiciones
 
+Current integrated milestone: [GENESIS2_LIVING_WORLD.md](GENESIS2_LIVING_WORLD.md).
+The text below documents the earlier stage.
+
 Implementación experimental sobre P19 / PR #139 (`04d3cec`). Esta entrega
 resuelve el ciclo de vida de generación y caché del catálogo terrestre seguro.
 **La etapa siguiente incorpora un compositor piloto en Ruta 102:** véase

@@ -11,6 +11,10 @@
 STATIC_ASSERT(CREATOR_OFFSET + CREATOR_BYTES <= UNHOLY_SAVE4_COFRADIA_OFFSET, CreatorRecordFitsSave4);
 static EWRAM_DATA struct G2_CreatorConfig sPending = {0};
 static EWRAM_DATA bool8 sPendingValid = FALSE;
+static EWRAM_DATA const struct SaveBlock4 *sCheckedBlock = NULL;
+static EWRAM_DATA u32 sCheckedCrc = 0;
+static EWRAM_DATA u16 sCheckedFlags = 0;
+static EWRAM_DATA u8 sCheckedConfig[CREATOR_BYTES] = {0};
 
 void G2Creator_Defaults(struct G2_CreatorConfig *cfg)
 {
@@ -66,10 +70,16 @@ static const u8 *ReadConfig(void)
 {
     const struct SaveBlock4 *block = &gSaveBlock3Ptr->unholySave4;
     const u8 *p = block->payload + CREATOR_OFFSET;
-    if (GAME_VERSION != VERSION_EMERALD || p[0] != 'G' || p[1] != 'W' || p[2] != 'C' || p[3] != 1
-        || (p[4] & ~G2_CREATOR_FEATURES) || p[5] > 1 || p[6] > 1
-        || !UnholySave4_Validate(block))
+    if (GAME_VERSION != VERSION_EMERALD || block->magic!=UNHOLY_SAVE4_MAGIC
+        || block->version!=UNHOLY_SAVE4_VERSION
+        || p[0] != 'G' || p[1] != 'W' || p[2] != 'C' || p[3] != 1
+        || (p[4] & ~G2_CREATOR_FEATURES) || p[5] > 1 || p[6] > 1)
         return NULL;
+    if (sCheckedBlock==block && sCheckedCrc==block->crc32 && sCheckedFlags==block->flags
+        && memcmp(sCheckedConfig,p,CREATOR_BYTES)==0) return p;
+    if (!UnholySave4_Validate(block)) return NULL;
+    sCheckedBlock=block; sCheckedCrc=block->crc32; sCheckedFlags=block->flags;
+    memcpy(sCheckedConfig,p,CREATOR_BYTES);
     return p;
 }
 
@@ -106,6 +116,7 @@ void G2Creator_Begin(const struct G2_CreatorConfig *cfg)
 void G2Creator_Cancel(void)
 {
     sPendingValid = FALSE;
+    sCheckedBlock=NULL;
     G2_CancelNewGame();
 }
 

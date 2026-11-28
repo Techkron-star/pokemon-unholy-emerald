@@ -11,6 +11,8 @@ from pathlib import Path
 from genesis_bake import protected, load_words, GRASS, TALL, SAND, ID, COLLISION
 from genesis_puzzles import review_reasons
 from genesis2_modules import extract_catalog, emit_catalog
+from genesis2_geography import extract_envelope
+from genesis2_visuals import build_visual_bank, emit_visual_bank, natural_modules
 
 TOPOLOGY_REVIEW = {
     'Route102': {
@@ -64,82 +66,54 @@ def extract(root):
         m = json.loads(p.read_text())
         _, l = by_layout[m['layout']]
         if l.get('layout_version') == 'emerald' and m['map_type'] in {
-                'MAP_TYPE_ROUTE', 'MAP_TYPE_TOWN', 'MAP_TYPE_CITY'}:
+                'MAP_TYPE_ROUTE', 'MAP_TYPE_OCEAN_ROUTE', 'MAP_TYPE_TOWN', 'MAP_TYPE_CITY', 'MAP_TYPE_UNDERWATER', 'MAP_TYPE_UNDERGROUND'}:
             maps[m['id']] = (p.parent.name, m, l)
-    # Solve real offsets, including native towns between routes. A conflicting
-    # component cannot claim global climate continuity: isolate its maps.
-    coordinates, domains, conflicts = {}, {}, []
-    for start in sorted(maps):
-        if start in coordinates:
-            continue
-        local = {start: (0, 0)}
-        queue = deque([start])
-        bad = []
-        while queue:
-            mid = queue.popleft()
-            _, m, l = maps[mid]
-            x, y = local[mid]
-            for c in m.get('connections') or []:
-                other = c['map']
-                if other not in maps or c['direction'] not in {'left','right','up','down'}:
-                    continue
-                nl = maps[other][2]
-                off = c['offset']
-                expect = {'right': (x + l['width'], y + off),
-                          'left': (x - nl['width'], y + off),
-                          'down': (x + off, y + l['height']),
-                          'up': (x + off, y - nl['height'])}[c['direction']]
-                if other in local:
-                    if local[other] != expect:
-                        bad.append([mid, other])
-                else:
-                    local[other] = expect
-                    queue.append(other)
-        conflicts.extend(bad)
-        for mid, point in local.items():
-            coordinates[mid] = point if not bad else (0, 0)
-            domains[mid] = zlib.crc32((mid if bad else start).encode())
+    from genesis2_georef import solve_georeference, outdoor_maps, seam_corrections
+    coordinates, conflicts = solve_georeference(root)
+    seams=seam_corrections(outdoor_maps(root),conflicts)
+    domains = {mid: 0 for mid in maps}
     attributes = load_words(root / 'data/tilesets/primary/general/metatile_attributes.bin')
     if tuple(attributes[i] for i in (GRASS, TALL, SAND)) != (0, 2, 0):
         raise ValueError('native movement/catalog contract changed')
     output = []
+    visual_cache = {}
     for mid, (name, meta, l) in sorted(maps.items()):
-        if (not re.fullmatch(r'Route1[0-3][0-9]', name)
-                or meta['map_type'] != 'MAP_TYPE_ROUTE'
-                or l['primary_tileset'] != 'gTileset_General'
-                or review_reasons(name, meta)):
+        if (l['primary_tileset'] != 'gTileset_General'
+                or (meta['map_type']=='MAP_TYPE_UNDERGROUND' and name!='PetalburgWoods')):
             continue
         w, h = l['width'], l['height']
-        if (w + 15) * (h + 14) > 10240:
+        if w<8 or h<8 or (w + 15) * (h + 14) > 10240:
             continue
         words = load_words(root / l['blockdata_filepath'])
         if len(words) != w * h:
             raise ValueError(f'bad dimensions: {name}')
-        mask = bytearray((w*h + 7)//8)
-        # Keep the complete outer ring even without a connection. The seven
-        # native connection rows/columns stay byte exact on both sides.
-        for y in range(1, h-1):
-            for x in range(1, w-1):
-                k = y*w+x
-                if (words[k] & ID in (GRASS, TALL) and not words[k] & COLLISION
-                        and not protected(meta,x,y,w,h)):
-                    mask[k//8] |= 1 << (k%8)
-        if not any(mask):
+        geography = extract_envelope(root,name,meta,l,words)
+        if not geography:
             continue
+        mask = bytearray(geography['editable'])
+        visual_key=l['secondary_tileset']
+        if visual_key not in visual_cache:
+            visual_cache[visual_key]=build_visual_bank(root,l)
+        visual=visual_cache[visual_key]
         raw = struct.pack('<'+'H'*len(words), *words)
-        topology = topology_mask(root,name,l,words,mask,attributes)
+        topology = bytearray((w*h+7)//8)
+        for k,r in enumerate(geography['regions']):
+            if r: topology[k//8]|=1<<(k%8)
         catalog = extract_catalog(root,l) if any(topology) else None
+        if catalog:
+            catalog['modules'] += natural_modules(root)
+            catalog['hash'] = zlib.crc32(json.dumps(catalog,sort_keys=True).encode())
         # Asset identity also includes tileset attributes and effective rules.
         assets = raw + mask + json.dumps(meta,sort_keys=True).encode()
         assets += (root / 'data/tilesets/primary/general/metatile_attributes.bin').read_bytes()
         assets += topology
         if catalog:
             assets += struct.pack('<I',catalog['hash'])
-            for source in TOPOLOGY_REVIEW[name]: assets += (root/source).read_bytes()
+            assets += (root/'data/maps'/name/'scripts.inc').read_bytes()
         output.append(dict(name=name, mapId=ids[name], layoutId=by_layout[meta['layout']][0],
-                           width=w, height=h, worldX=coordinates[mid][0], worldY=coordinates[mid][1],
+                           width=w, height=h, worldX=coordinates.get(mid,(0,0))[0], worldY=coordinates.get(mid,(0,0))[1],
                            domain=domains[mid], assetHash=zlib.crc32(assets),
-                           native=list(words), editable=list(mask), topology=list(topology), catalog=catalog))
+                           native=list(words), editable=list(mask), topology=list(topology), catalog=catalog,geography=geography,visual=visual,sourceName=l["name"]+"_Blockdata",seams=seams.get(mid,[])))
     if not output:
         raise ValueError('no eligible maps')
     return output, conflicts
@@ -147,7 +121,13 @@ def extract(root):
 
 def write(root, output, manifest):
     maps, conflicts = extract(root)
-    lines = ['/* Generated by genesis2_assets.py. Native C99/ARM inputs. */']
+    lines = ['/* Generated by genesis2_assets.py. Native C99/ARM inputs. */', '#include "genesis2/visuals.h"']
+    visuals = {}
+    for m in maps:
+        if m['visual']['hash'] not in visuals:
+            symbol=f'sG2Visual{len(visuals)}'
+            emit_visual_bank(lines,m['visual'],symbol)
+            visuals[m['visual']['hash']]=symbol
     catalogs = {}
     for m in maps:
         if m['catalog'] and m['catalog']['hash'] not in catalogs:
@@ -157,26 +137,41 @@ def write(root, output, manifest):
     for i, m in enumerate(maps):
         arrays = [('Native','uint16_t',m['native']), ('Editable','uint8_t',m['editable'])]
         if m['catalog']: arrays.append(('Topology','uint8_t',m['topology']))
+        arrays.extend([('Regions','uint16_t',m['geography']['regions']),('Media','uint8_t',m['geography']['media']),('Elevations','uint8_t',m['geography']['elevations'])])
         for kind, ctype, values in arrays:
             lines.append(f'static const {ctype} sG2{kind}{i}[] = {{')
             for n in range(0, len(values), 16):
                 lines.append('    '+','.join(hex(v) for v in values[n:n+16])+',')
             lines.append('};')
+        g=m['geography']
+        if m['seams']:
+            lines.append(f'static const struct G2_AtlasSeam sG2Seams{i}[] = {{')
+            for seam in m['seams']:
+                vals=[seam['dx'],seam['dy'],seam['span_start'],seam['span_end'],['left','right','up','down'].index(seam['direction']),seam['width']]
+                lines.append('    {'+','.join(map(str,vals))+'},')
+            lines.append('};')
+        lines.append(f'static const struct G2_Atlas sG2Atlas{i} = '+'{'+f'{m["worldX"]},{m["worldY"]},{m["width"]},{m["height"]},'+(f'sG2Seams{i}' if m['seams'] else 'NULL')+f',{len(m["seams"])}'+'};')
+        lines.append(f'static const struct G2_Geography sG2Geo{i} = {{sG2Regions{i},sG2Media{i},sG2Elevations{i},{g["progression"]},{g["flags"]},&{visuals[m["visual"]["hash"]]},&sG2Atlas{i}}};')
     lines.append('static const struct G2_Map sG2Maps[] = {')
     for i, m in enumerate(maps):
         values = [m[k] for k in ['mapId','layoutId','width','height','worldX','worldY','domain','assetHash']]
         lines.append('    {'+','.join(str(v) for v in values)
                      +f',sG2Native{i},sG2Editable{i},'
                      +(f'sG2Topology{i},&'+catalogs[m['catalog']['hash']] if m['catalog'] else 'NULL,NULL')
-                     +'}, /* '+m['name']+' */')
+                     +f',&sG2Geo{i}'+'}, /* '+m['name']+' */')
     lines.append('};')
+    lines.append('#ifdef GENESIS2_RUNTIME_ASSETS')
+    for m in maps: lines.append(f'extern const uint16_t {m["sourceName"]}[];')
+    lines.append('static const uint16_t *const sG2NativeSources[] = {')
+    lines.extend('    '+m['sourceName']+',' for m in maps)
+    lines.extend(['};','#endif'])
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text('\n'.join(lines)+'\n')
     if manifest:
         manifest.parent.mkdir(parents=True, exist_ok=True)
-        manifest.write_text(json.dumps(dict(generatorVersion=0x020100,catalogVersion=2,
+        manifest.write_text(json.dumps(dict(generatorVersion=0x020200,catalogVersion=3,
                                             georeferenceConflicts=conflicts,maps=maps)))
-    print(f'Genesis2: {len(maps)} land routes, {sum(m["width"]*m["height"]*2 for m in maps)} cache bytes, '
+    print(f'Genesis2: {len(maps)} environments, {sum(m["width"]*m["height"]*2 for m in maps)} cache bytes, '
           f'{len(conflicts)} georeference conflicts')
 
 

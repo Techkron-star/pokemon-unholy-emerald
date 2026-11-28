@@ -1,5 +1,8 @@
 # Genesis World Creator v1 — integration candidate
 
+Current integrated milestone: [GENESIS2_LIVING_WORLD.md](GENESIS2_LIVING_WORLD.md).
+The text below documents the earlier stage.
+
 Base: Genesis 2 modular topology pilot (PR #141). No changes to master.
 
 - New Game on Emerald opens a native title-menu task before Birch. Defaults:
