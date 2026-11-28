@@ -269,7 +269,7 @@ $(GENESIS_BAKED_HEADER): $(GENESIS_BAKED_INPUTS)
 	python3 tools/genesis/genesis_bake.py --output $@
 
 GENESIS2_HEADER := $(INCLUDE_DIRS)/genesis2/assets.generated.h
-GENESIS2_INPUTS := $(wildcard tools/genesis/*.py data/maps/*/map.json data/maps/*/scripts.inc data/layouts/*/map.bin data/tilesets/primary/general/palettes/*.pal) data/maps/map_groups.json data/layouts/layouts.json data/tilesets/primary/general/metatile_attributes.bin data/tilesets/primary/general/metatiles.bin data/tilesets/primary/general/tiles.png
+GENESIS2_INPUTS := $(wildcard tools/genesis/*.py data/maps/*/map.json data/maps/*/scripts.inc data/layouts/*/map.bin data/tilesets/primary/general/palettes/*.pal data/tilesets/secondary/*/palettes/*.pal data/tilesets/secondary/*/tiles.png data/tilesets/secondary/*/*.bin data/scripts/*.inc) data/maps/map_groups.json data/layouts/layouts.json data/tilesets/primary/general/metatile_attributes.bin data/tilesets/primary/general/metatiles.bin data/tilesets/primary/general/tiles.png
 AUTO_GEN_TARGETS += $(GENESIS2_HEADER)
 $(GENESIS2_HEADER): $(GENESIS2_INPUTS)
 	python3 tools/genesis/genesis2_assets.py --output $@ --manifest $(BUILD_DIR)/genesis2-assets.json
@@ -333,6 +333,7 @@ endif
 C_SRCS_IN := $(wildcard $(C_SUBDIR)/*.c $(C_SUBDIR)/*/*.c $(C_SUBDIR)/*/*/*.c)
 C_SRCS := $(foreach src,$(C_SRCS_IN),$(if $(findstring .inc.c,$(src)),,$(src)))
 C_OBJS := $(patsubst $(C_SUBDIR)/%.c,$(C_BUILDDIR)/%.o,$(C_SRCS))
+
 
 TEST_SRCS_IN := $(wildcard $(TEST_SUBDIR)/*.c $(TEST_SUBDIR)/*/*.c $(TEST_SUBDIR)/*/*/*.c)
 TEST_SRCS := $(foreach src,$(TEST_SRCS_IN),$(if $(findstring .inc.c,$(src)),,$(src)))

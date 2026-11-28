@@ -1,0 +1,357 @@
+#!/usr/bin/env python3
+"""Preserving General+secondary visual banks with spatially selectable biomes.
+
+Native graphics/metatiles remain at their original indices. Biome variants
+append metatiles referencing the original primary graphics with private copies
+of palette2 in demonstrably unused MAP palette banks (6..12, never UI13..15).
+Desert soil uses real General sand. Tundra/ash/jungle are explicit palette-art
+transformations of native pixel shapes, not claims of an existing snow tileset.
+No building, script, movement behavior or original collision is overwritten.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import struct
+import zlib
+
+BIOMES = ('plains','forest','jungle','desert','tundra','wetland','ashland')
+PLAINS,FOREST,JUNGLE,DESERT,TUNDRA,WETLAND,ASHLAND=range(7)
+METATILE_CAPACITY=2048
+GRAPHICS_CAPACITY=1024
+TREE_IDS=(0x1D6,0x1D7,0x1E6,0x1E7)
+TREE_PARTS=frozenset((0x00E,0x00F,0x016,0x017,0x01D,0x01E,0x01F,
+                     0x025,0x02E,0x02F,0x0C6,0x0C7,0x0CE,0x1C6,0x1C7,0x1CE,0x1CF,
+                     0x1D4,0x1D5,0x1D6,0x1D7,0x1DC,0x1DD,0x1DE,0x1DF,
+                     0x1E3,0x1E4,0x1E5,0x1E6,0x1E7))
+GROUND_IDS=frozenset((1,2,0x113,0x114,0x115,0x119,0x11A,0x120,0x121,0x122,
+                      0x128,0x129,0x12A,0x1D0,0x1D1,0x1D2,0x1D8,0x1D9,0x1DA,
+                      0x1E0,0x1E1,0x1E2,0x1E8,0x1E9,0x1EA))
+POND_IDS=frozenset((0xA1,0xB0,0xB1,0xB2,0xB8,0xBA,0xC0,0xC2))
+SHORE_IDS=(2,0xB0,0xB1,0xB2,0xB8,0xBA,0xC0,0xC2)
+NATIVE_STYLE={'floor':1,'tall':0xD,'tree':list(TREE_IDS),'pond':0xA1}
+NATURAL_REVIEW_SHA256='b10166cd6694de1041500e7e810b01bd74e58a34b59a188e48043d8a36d27f6f'
+
+class VisualError(ValueError): pass
+class VisualCapacityError(VisualError): pass
+
+
+def canonical(v): return json.dumps(v,sort_keys=True,separators=(',',':')).encode()
+def crc(v): return zlib.crc32(canonical(v))
+def words(data):
+    if len(data)%2: raise VisualError('odd native word array')
+    return list(struct.unpack('<'+'H'*(len(data)//2),data))
+
+def classify_general(entry, attributes=None):
+    """Conservative native-art class; collision/elevation remain caller-owned.
+
+    Buildings/doors, HM ledges, cut/secret-base trees and puzzle behavior are
+    excluded. Water-rock graphics are surfable decoration, NEVER solid rocks.
+    """
+    mid=entry&1023
+    if mid>=512:return None
+    behavior=(attributes[mid]&255) if attributes is not None else None
+    if mid in TREE_PARTS and behavior in (None,0,2):return 'tree'
+    if mid in GROUND_IDS and behavior in (None,0):return 'ground'
+    if mid==0xD and behavior in (None,2):return 'tall'
+    if mid in POND_IDS and behavior in (None,0x10):return 'pond'
+    if mid in (0xC4,0xCC) and behavior in (None,0x10):return 'water_decoration'
+    if mid in (0x14E,0x14F) and behavior in (None,0x12):return 'deep'
+    if mid in (0x170,0x171,0x178,0x179,0x180,0x181,0x188,0x189,0x18A,
+               0x190,0x191,0x192,0x198,0x199,0x19A,0x19B,0x19C,
+               0x11B,0x11C,0x11D,0x123,0x124,0x125,0x12B,0x12C,0x12D,
+               0x13D,0x145,0x146) and behavior in (None,0,0x15):return 'sea_coast'
+    return None
+
+
+def indexed_png(path):
+    """Dependency-free indexed PNG reader for the original non-interlaced assets."""
+    b=Path(path).read_bytes()
+    if b[:8]!=b'\x89PNG\r\n\x1a\n':raise VisualError('not PNG')
+    pos=8;idat=bytearray();header=None
+    while pos<len(b):
+        if pos+12>len(b):raise VisualError('truncated PNG chunk')
+        n=struct.unpack_from('>I',b,pos)[0];tag=b[pos+4:pos+8];part=b[pos+8:pos+8+n]
+        if pos+n+12>len(b):raise VisualError('truncated PNG')
+        if zlib.crc32(tag+part)!=struct.unpack_from('>I',b,pos+n+8)[0]:raise VisualError('PNG CRC mismatch')
+        if tag==b'IHDR':header=struct.unpack('>IIBBBBB',part)
+        if tag==b'IDAT':idat.extend(part)
+        pos+=n+12
+    if header is None:raise VisualError('missing PNG header')
+    w,h,depth,color,comp,filt,interlace=header
+    if depth not in (4,8) or color!=3 or comp or filt or interlace or w%8 or h%8 or not 0<w*h<=65536:
+        raise VisualError('unsupported native PNG contract')
+    try:raw=zlib.decompress(idat)
+    except zlib.error as e:raise VisualError('invalid PNG stream') from e
+    stride=(w*depth+7)//8
+    if len(raw)!=(stride+1)*h:raise VisualError('PNG scanline capacity')
+    rows=[];prev=bytearray(stride);at=0
+    for _ in range(h):
+        f=raw[at];at+=1;row=bytearray(raw[at:at+stride]);at+=stride
+        if f>4:raise VisualError('unknown PNG filter')
+        for x in range(stride):
+            left=row[x-1] if x else 0;up=prev[x];ul=prev[x-1] if x else 0
+            if f==1:row[x]=(row[x]+left)&255
+            if f==2:row[x]=(row[x]+up)&255
+            if f==3:row[x]=(row[x]+(left+up)//2)&255
+            if f==4:
+                p=left+up-ul;pa,pb,pc=abs(p-left),abs(p-up),abs(p-ul)
+                row[x]=(row[x]+(left if pa<=pb and pa<=pc else up if pb<=pc else ul))&255
+        pixels=list(row) if depth==8 else [v for q in row for v in (q>>4,q&15)][:w]
+        if any(v>15 for v in pixels):raise VisualError('native art exceeds4bpp')
+        rows.append(pixels);prev=row
+    tiles=[]
+    for ty in range(0,h,8):
+        for tx in range(0,w,8):
+            tile=[]
+            for dy in range(8):
+                for dx in range(0,8,2):
+                    tile.append(rows[ty+dy][tx+dx]|rows[ty+dy][tx+dx+1]<<4)
+            tiles.append(tile)
+    return tiles
+
+
+def palette(path):
+    rows=Path(path).read_text().splitlines()
+    if rows[:3]!=['JASC-PAL','0100','16'] or len(rows)<19:raise VisualError('palette contract')
+    values=[]
+    for line in rows[3:19]:
+        r,g,b=map(int,line.split())
+        if not all(0<=v<=255 for v in (r,g,b)):raise VisualError('palette channel')
+        values.append((r>>3)|((g>>3)<<5)|((b>>3)<<10))
+    return values
+
+
+def tileset_folder(root, symbol):
+    if not re.fullmatch(r'gTileset_[A-Za-z0-9_]+',symbol):raise VisualError('tileset symbol')
+    suffix=symbol[len('gTileset_'):]
+    text=(root/'src/data/tilesets/metatiles.h').read_text()
+    match=re.search(r'\bgMetatiles_'+re.escape(suffix)+r'\[\]\s*=\s*INCBIN_U16\("([^\"]+)/metatiles.bin"\)',text)
+    if not match:raise VisualError(f'unknown native tileset alias:{symbol}')
+    return root/match.group(1)
+
+
+def variant_palette(source, biome):
+    result=list(source)
+    for i in (1,2,3,4,12,13,14,15):
+        v=source[i];r,g,b=v&31,(v>>5)&31,(v>>10)&31;lum=(2*r+3*g+b)//6
+        if biome in (JUNGLE,WETLAND):r,g,b=r*3//4,g*4//5,b*3//4
+        elif biome==TUNDRA:r,g,b=20+lum*11//31,22+lum*9//31,25+lum*6//31
+        elif biome==ASHLAND:
+            shade=5+lum*3//5;r,g,b=shade,shade,shade+1
+        result[i]=min(r,31)|(min(g,31)<<5)|(min(b,31)<<10)
+    return result
+
+
+def build_visual_bank(root,layout,requested_biomes=None):
+    root=Path(root)
+    if layout.get('layout_version')!='emerald' or layout.get('primary_tileset')!='gTileset_General':
+        raise VisualError('visual bank currently requires Emerald General primary')
+    primary=tileset_folder(root,layout['primary_tileset']);secondary=tileset_folder(root,layout['secondary_tileset'])
+    pm=words((primary/'metatiles.bin').read_bytes());sm=words((secondary/'metatiles.bin').read_bytes())
+    pa=words((primary/'metatile_attributes.bin').read_bytes());sa=words((secondary/'metatile_attributes.bin').read_bytes())
+    pt=indexed_png(primary/'tiles.png');st=indexed_png(secondary/'tiles.png')
+    if len(pm)!=4096 or len(pa)!=512 or len(pt)!=512 or len(sm)%8 or len(sa)!=len(sm)//8:
+        raise VisualError('native tileset capacities/attributes differ')
+    if len(sm)//8>512 or len(st)>512:raise VisualError('secondary exceeds native capacity')
+    metatiles=pm+sm;attributes=pa+sa;tiles=pt+st
+    palettes=sum([palette((primary if i<6 else secondary)/'palettes'/f'{i:02}.pal') for i in range(16)],[])
+    original={'metatileCount':len(attributes),'tileCount':len(tiles),'paletteWords':list(palettes),
+              # Some unused native metatiles (Petalburg 24A/24B) refer to art
+              # not present in their PNG. Preserve them without selecting them.
+              'unpopulatedGraphicsMetatiles':sorted({i//8 for i,v in enumerate(metatiles) if (v&1023)>=len(tiles)})}
+    occupied=set(range(6))|set(range(13,16))|{v>>12 for v in metatiles}
+    free=[i for i in range(6,13) if i not in occupied]
+    palette_mask=0;warnings=[];styles=[dict(NATIVE_STYLE,tree=list(TREE_IDS)) for _ in BIOMES]
+    styles[DESERT]['floor']=0x121
+    requested=set(range(7)) if requested_biomes is None else set(requested_biomes)
+    if not requested<=set(range(7)):raise VisualError('biome index out of range')
+    lookup={(tuple(metatiles[i*8:i*8+8]),attributes[i]):i for i in range(len(attributes))}
+    def append_meta(refs,attr):
+        key=(tuple(refs),attr)
+        if key in lookup:return lookup[key]
+        if len(attributes)>=METATILE_CAPACITY:raise VisualCapacityError('appearance metatile bank full')
+        mid=len(attributes);metatiles.extend(refs);attributes.append(attr);lookup[key]=mid;return mid
+    def clone(mid,bank):
+        refs=[(v&0xFFF)|(bank<<12) if v>>12==2 else v for v in pm[mid*8:mid*8+8]]
+        return append_meta(refs,pa[mid])
+    source_palette=palettes[32:48]
+    biome_palettes={}
+    own_mask=(1<<PLAINS)|(1<<FOREST)|(1<<DESERT)
+    # Most distinctive palettes first; the same jungle art serves humid forest
+    # and wetland, whose water/land geometry differentiates their silhouettes.
+    for biome in (TUNDRA,ASHLAND,JUNGLE):
+        aliases=(JUNGLE,WETLAND) if biome==JUNGLE else (biome,)
+        if not any(b in requested for b in aliases):continue
+        if not free or len(attributes)+6>METATILE_CAPACITY:
+            warnings.append({'biomes':[BIOMES[b] for b in aliases], 'reason':'no free map palette or 6 appearance slots'})
+            continue
+        bank=free.pop(0);palette_mask|=1<<bank
+        palettes[bank*16:(bank+1)*16]=variant_palette(source_palette,biome)
+        representation={'floor':clone(1,bank),'tall':clone(0xD,bank),
+                        'tree':[clone(mid,bank) for mid in TREE_IDS],'pond':0xA1}
+        for b in aliases:
+            styles[b]=dict(representation,tree=list(representation['tree']));own_mask|=1<<b
+            biome_palettes[b]=bank
+    # Desert retains real native sand; ash-gray deadwood is an optional shared
+    # vegetation variant rather than recoloring all original trees/buildings.
+    if own_mask&(1<<ASHLAND):
+        styles[DESERT]['tree']=list(styles[ASHLAND]['tree']);styles[DESERT]['tall']=styles[ASHLAND]['tall']
+    remap=[]
+    for biome in range(7):
+        row=list(range(512));bank=biome_palettes.get(biome)
+        if bank is not None:
+            for mid in sorted(TREE_PARTS|GROUND_IDS|{0xD}):
+                if classify_general(mid,pa) is not None:row[mid]=clone(mid,bank)
+        row[1]=styles[biome]['floor'];row[0xD]=styles[biome]['tall']
+        for mid,variant in zip(TREE_IDS,styles[biome]['tree']):row[mid]=variant
+        if biome==DESERT and ASHLAND in biome_palettes:
+            for mid in sorted(TREE_PARTS):row[mid]=clone(mid,biome_palettes[ASHLAND])
+        remap.extend(row)
+    transitions=[];missing=0
+    for a in range(7):
+        for b in range(7):
+            fa,fb=styles[a]['floor'],styles[b]['floor']
+            for mask in range(16):
+                mid=fa
+                # Blend only on the lower-index biome side. Both cells writing
+                # opposing half-edges would otherwise produce an A/B/A/B strip.
+                if a<b and fa!=fb and mask:
+                    qa=metatiles[fa*8:fa*8+8];qb=metatiles[fb*8:fb*8+8]
+                    use=(mask&9,mask&3,mask&12,mask&6)
+                    refs=[qb[q] if use[q] else qa[q] for q in range(4)]+[0]*4
+                    try:mid=append_meta(refs,0)
+                    except VisualCapacityError:missing+=1
+                transitions.append(mid)
+    if missing:warnings.append({'transitionsMissing':missing,'reason':'appearance capacity; from-biome fallback'})
+    result={'version':1,'primary':layout['primary_tileset'],'secondary':layout['secondary_tileset'],
+            'metatiles':metatiles+[0]*(METATILE_CAPACITY*8-len(metatiles)),
+            'attributes':attributes+[0]*(METATILE_CAPACITY-len(attributes)),
+            'palettes':palettes,'tiles':[v for tile in tiles for v in tile]+[0]*((1024-len(tiles))*32),
+            'styles':styles,'transitions':transitions,'remap':remap,'paletteMask':palette_mask,'styleMask':own_mask,
+            'metatileCount':len(attributes),'tileCount':len(tiles),'original':original,
+            'virtual':{'first':1024,'count':max(0,len(attributes)-1024),'appearanceOnly':True},
+            'capacity':{'metatilesRemaining':METATILE_CAPACITY-len(attributes),'graphicsRemaining':1024-len(tiles),
+                        'mapPalettesRemaining':free,'mapPaletteLimit':13,'reservedUiPalettes':[13,14,15]},
+            'warnings':warnings,'provenance':{'mode':'native-index-preserving palette-art variants',
+            'groundDesert':'General0x121 sand; default grass shape is never relabeled snow sand',
+            'tundra':'native General ground/tree pixel shapes with snow-color palette transformation',
+            'ashland':'native General ground/tree pixel shapes with ash-color palette transformation',
+            'sourceSha256':{str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest()
+                           for folder in (primary,secondary) for p in [folder/'tiles.png',folder/'metatiles.bin',folder/'metatile_attributes.bin',
+                                                                      *sorted((folder/'palettes').glob('*.pal'))]}}}
+    result['hash']=crc({k:v for k,v in result.items() if k!='hash'})
+    return result
+
+
+def emit_visual_bank(lines,bank,symbol):
+    if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*',symbol):raise VisualError('invalid C bank symbol')
+    def emit(kind,name,data):
+        lines.append(f'static const {kind} {name}[] = {{')
+        for i in range(0,len(data),16):lines.append('    '+','.join(hex(v) for v in data[i:i+16])+',')
+        lines.append('};')
+    emit('uint16_t',symbol+'Metatiles',bank['metatiles'])
+    emit('uint16_t',symbol+'Attributes',bank['attributes'])
+    emit('uint16_t',symbol+'Palettes',bank['palettes'])
+    data=bank['tiles'];emit('uint32_t',symbol+'Tiles',[int.from_bytes(bytes(data[i:i+4]),'little') for i in range(0,len(data),4)])
+    emit('uint16_t',symbol+'Transitions',bank['transitions'])
+    emit('uint16_t',symbol+'Remap',bank['remap'])
+    lines.append(f'static const struct G2_VisualStyle {symbol}Styles[] = {{')
+    for s in bank['styles']:
+        lines.append('    {'+f'{s["floor"]},{s["tall"]},'+'{'+','.join(map(str,s['tree']))+'},'+str(s['pond'])+'},')
+    lines.append('};')
+    lines.append(f'static const struct G2_VisualBank {symbol} = '+'{'+','.join([
+        symbol+'Metatiles',symbol+'Attributes',symbol+'Palettes','(const uint8_t *)'+symbol+'Tiles',
+        symbol+'Styles',symbol+'Transitions',hex(bank['hash'])+'u',str(bank['metatileCount']),
+        str(bank['tileCount']),str(bank['paletteMask']),str(bank['styleMask']),symbol+'Remap'])+'};')
+    return symbol
+
+
+def natural_modules(root,bank=None,biome=0):
+    """Complete native-part modules, with explicit per-cell land/water media.
+    Pond is assembled from matching native edge parts. Island is an exact
+    5x5 native footprint from Route110, including its water halo. No events or
+    objects are imported. Rock metatiles C4/CC remain surfable decoration.
+    """
+    root=Path(root)
+    if not 0<=biome<len(BIOMES):raise VisualError('biome index out of range')
+    # Appearance IDs are never packed into a physical cell: collision/elevation
+    # share that u16 and the native map-grid metatile mask is only ten bits.
+    floor=0x3001;ground=[floor]*4
+    pond=[*ground,floor,0x10B0,0x10B2,floor,floor,0x10B8,0x10BA,floor,floor,0x3002,0x3002,floor]
+    ls=json.loads((root/'data/layouts/layouts.json').read_text())['layouts']
+    source=next(l for l in ls if l['id']=='LAYOUT_ROUTE110');raw=(root/source['blockdata_filepath']).read_bytes();grid=words(raw);w=source['width']
+    island=[grid[(45+y)*w+24+x] for y in range(5) for x in range(5)]
+    expected=[0x1170]*5+[0x1178,0x3002,0x3002,0x3002,0x1179]+[0x1192,0x3001,0x3001,0x3001,0x1190]+[0x119A,0x118A,0x3001,0x3001,0x1190]+[0x1170,0x119A,0x1189,0x1189,0x1198]
+    if island!=expected:raise VisualError('reviewed native island changed')
+    primary=tileset_folder(root,'gTileset_General')
+    reviewed_paths=['tiles.png','metatiles.bin','metatile_attributes.bin']+[f'palettes/{i:02}.pal' for i in range(6)]
+    reviewed_sources={name:hashlib.sha256((primary/name).read_bytes()).hexdigest() for name in reviewed_paths}
+    reviewed_hash=hashlib.sha256(canonical(reviewed_sources)).hexdigest()
+    if reviewed_hash!=NATURAL_REVIEW_SHA256:raise VisualError('reviewed natural primary assets changed')
+    attrs=words((primary/'metatile_attributes.bin').read_bytes())
+    metas=words((primary/'metatiles.bin').read_bytes())
+    for cell in pond+island:
+        mid=cell&1023
+        if mid>=512:raise VisualError('module contains secondary metatile')
+        behavior=attrs[mid]&255
+        if behavior not in (0,0x10,0x15):raise VisualError('module contains unsafe native behavior')
+        if (cell>>12)!=(1 if behavior in (0x10,0x15) else 3) or cell&0xC00:
+            raise VisualError('module medium/collision mismatch')
+        if any((v&1023)>=512 for v in metas[mid*8:mid*8+8]):raise VisualError('module requires secondary graphics')
+    result=[]
+    for name,width,height,kind,cells,source in [
+        ('pond_native_edges',4,4,3,pond,{'layout':'LAYOUT_ROUTE102','composition':'GeneralPondB0/B2+B8/BA+lowerGrass2',
+                                      'shorelinePalette':'native; scene ground may use biome variant'}),
+        ('island_native_complete',5,5,4,island,{'layout':'LAYOUT_ROUTE110','x':24,'y':45,'sourceSha256':hashlib.sha256(raw).hexdigest()})]:
+        source.update(primary_only=True,nativeReviewSha256=reviewed_hash)
+        module={'name':name,'width':width,'height':height,'kind':kind,'cells':cells,'source':source,
+                'media':['land' if attrs[cell&1023]&255==0 else 'pond' if attrs[cell&1023]&255==0x10 else 'sea' for cell in cells]}
+        module['hash']=crc(module);result.append(module)
+    return result
+
+
+def render_preview(bank,path,root=None):
+    """Optional exact-asset QA atlas; Pillow is not needed by bank generation."""
+    from PIL import Image,ImageDraw
+    image=Image.new('RGB',(7*112,280),(24,24,32));draw=ImageDraw.Draw(image)
+    def metatile(mid):
+        tile=Image.new('RGB',(16,16));refs=bank['metatiles'][mid*8:mid*8+8]
+        for q,ref in enumerate(refs):
+            graphics=ref&1023;pal=(ref>>12)*16
+            for y in range(8):
+                for x in range(8):
+                    tx=7-x if ref&0x400 else x;ty=7-y if ref&0x800 else y
+                    v=bank['tiles'][graphics*32+ty*4+tx//2];color=(v>>(4*(tx&1)))&15
+                    if q>=4 and not color:continue
+                    rgb=bank['palettes'][pal+color]
+                    tile.putpixel(((q%4%2)*8+x,(q%4//2)*8+y),tuple(((rgb>>shift)&31)*255//31 for shift in (0,5,10)))
+        return tile
+    for biome,name in enumerate(BIOMES):
+        left=biome*112;draw.text((left+4,4),name,fill='white');style=bank['styles'][biome]
+        for y in range(6):
+            for x in range(6):image.paste(metatile(style['floor']),(left+4+x*16,24+y*16))
+        for q,mid in enumerate(style['tree']):image.paste(metatile(mid),(left+20+(q%2)*16,40+(q//2)*16))
+        for y in range(2):
+            for x in range(2):image.paste(metatile(style['tall']),(left+52+x*16,88+y*16))
+        draw.text((left+4,128), 'native fallback' if not bank['styleMask']&(1<<biome) else 'available',fill='white')
+    if root is not None:
+        for index,module in enumerate(natural_modules(root)):
+            left=8+index*180;draw.text((left,156),module['name'],fill='white')
+            for i,cell in enumerate(module['cells']):image.paste(metatile(cell&1023),(left+(i%module['width'])*16,176+(i//module['width'])*16))
+    Path(path).parent.mkdir(parents=True,exist_ok=True);image.save(path)
+
+
+if __name__=='__main__':
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--root',type=Path,default=Path('.'))
+    p.add_argument('--secondary',default='gTileset_Petalburg');p.add_argument('--output',type=Path);p.add_argument('--manifest',type=Path)
+    p.add_argument('--preview',type=Path)
+    a=p.parse_args();bank=build_visual_bank(a.root,{'layout_version':'emerald','primary_tileset':'gTileset_General','secondary_tileset':a.secondary})
+    if a.output:
+        lines=['/* Generated native-preserving biome bank. */','#include "genesis2/visuals.h"'];emit_visual_bank(lines,bank,'sG2VisualBank')
+        a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text('\n'.join(lines)+'\n')
+    if a.manifest:a.manifest.parent.mkdir(parents=True,exist_ok=True);a.manifest.write_text(json.dumps(bank)+'\n')
+    if a.preview:render_preview(bank,a.preview,a.root)
+    print(json.dumps({'secondary':a.secondary,'metatiles':bank['metatileCount'],'graphics':bank['tileCount'],
+                      'styleMask':bank['styleMask'],'capacity':bank['capacity'],'warnings':bank['warnings']}))

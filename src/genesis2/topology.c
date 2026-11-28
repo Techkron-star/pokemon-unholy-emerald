@@ -1,4 +1,5 @@
 #include "genesis2/world.h"
+#include "genesis2/visuals.h"
 
 #define G2_DONE_NODE UINT16_C(0xFFFE)
 
@@ -10,19 +11,23 @@ int G2_HasTopology(const struct G2_Map *m)
 static int Soft(const struct G2_Map *m, uint32_t k)
 {
     uint16_t v = m->native[k], id = v & G2_ID_MASK;
+    if (m->geography) return G2_GeographicCell(m,k);
     return (m->topology[k / 8u] & (1u << (k % 8u)))
         && (m->editable[k / 8u] & (1u << (k % 8u)))
         && !(v & G2_COLLISION_MASK) && (v & 0xF000u) == 0x3000u
         && (id == G2_GRASS || id == G2_TALL);
 }
 
-static uint16_t Neighbor(const struct G2_Map *m, uint32_t k, unsigned d)
+static uint16_t Neighbor(const struct G2_Map *m, const struct G2_Work *s, uint32_t k, unsigned d)
 {
-    uint32_t x = k % m->width, y = k / m->width;
-    if (d == 0 && x) return (uint16_t)(k - 1u);
-    if (d == 1 && x + 1u < m->width) return (uint16_t)(k + 1u);
-    if (d == 2 && y) return (uint16_t)(k - m->width);
-    if (d == 3 && y + 1u < m->height) return (uint16_t)(k + m->width);
+    uint32_t x;
+    if (d==2) return k>=m->width ? (uint16_t)(k-m->width) : G2_NO_NODE;
+    if (d==3) return k+m->width<(uint32_t)m->width*m->height ? (uint16_t)(k+m->width) : G2_NO_NODE;
+    /* The geography BFS does not need heap positions. Reuse that workspace
+     * as cached columns; four-neighbor walks no longer divide every edge. */
+    x=m->geography ? s->position[k] : k%m->width;
+    if (d==0 && x) return (uint16_t)(k-1u);
+    if (d==1 && x+1u<m->width) return (uint16_t)(k+1u);
     return G2_NO_NODE;
 }
 
@@ -87,11 +92,14 @@ static int ModuleValid(const struct G2_Module *m)
 {
     uint32_t i, n = (uint32_t)m->width * m->height;
     if (!m->width || !m->height || n < 4 || n > G2_MODULE_MAX_CELLS
-        || (m->kind != G2_MODULE_TREE && m->kind != G2_MODULE_CLEARING)) return 0;
+        || m->kind < G2_MODULE_TREE || m->kind > G2_MODULE_ISLAND) return 0;
     for (i = 0; i < n; ++i)
     {
         uint16_t v = m->cells[i];
-        if ((v & 0xF000u) != 0x3000u || (v & G2_ID_MASK) >= 512u) return 0;
+        if ((v & G2_ID_MASK) >= 512u) return 0;
+        if ((m->kind == G2_MODULE_TREE || m->kind == G2_MODULE_CLEARING) && (v & 0xF000u) != 0x3000u) return 0;
+        if ((m->kind == G2_MODULE_POND || m->kind == G2_MODULE_ISLAND)
+            && ((v & G2_COLLISION_MASK) || ((v>>12)!=1u && (v>>12)!=3u))) return 0;
         if (m->kind == G2_MODULE_TREE && (v & G2_COLLISION_MASK) != 0x0400u) return 0;
         if (m->kind == G2_MODULE_CLEARING && (v & (G2_ID_MASK | G2_COLLISION_MASK)) != G2_GRASS) return 0;
     }
@@ -102,17 +110,28 @@ static int CanPlace(const struct G2_Map *m, const struct G2_Entry *e,
                     uint32_t origin, const struct G2_Module *module)
 {
     uint32_t x = origin % m->width, y = origin / m->width, dx, dy;
-    if (!ModuleValid(module) || x + module->width > m->width
+    if (!m->geography && module->kind>G2_MODULE_CLEARING) return 0;
+    if (m->geography && module->kind == G2_MODULE_CLEARING) return 0;
+    if (m->geography && m->geography->media[origin]!=(module->kind==G2_MODULE_ISLAND ? G2_MEDIUM_SEA : G2_MEDIUM_LAND)) return 0;
+    /* Validate the immutable recipe once in MODULE_CHECK before READY. Here
+     * only its bounded header is needed; no candidate ever publishes early. */
+    if (!module->width || !module->height || module->kind<G2_MODULE_TREE || module->kind>G2_MODULE_ISLAND
+        || (uint32_t)module->width*module->height>G2_MODULE_MAX_CELLS
+        || x + module->width > m->width
         || y + module->height > m->height) return 0;
     for (dy = 0; dy < module->height; ++dy)
         for (dx = 0; dx < module->width; ++dx)
         {
             uint32_t k = (y + dy) * m->width + x + dx;
-            if (!(e->plan.flags[k] & G2_SOFT) || e->plan.owner[k] || k == e->encounterAnchor) return 0;
+            if (!(e->plan.flags[k] & G2_SOFT) || e->plan.owner[k] || k == e->encounterAnchor
+                || !G2_SameDomain(m,origin,k)) return 0;
+            if (m->geography && m->geography->media[k] != (module->kind==G2_MODULE_ISLAND ? G2_MEDIUM_SEA : G2_MEDIUM_LAND)) return 0;
+            if (m->geography && module->kind==G2_MODULE_POND && m->geography->elevations[k]!=3u) return 0;
             /* This catalog has a grass base. A dry/sandy biome needs its own
              * reviewed art, not a green-backed tree stamped onto sand. */
-            if ((e->tiles[k] & G2_ID_MASK) != G2_GRASS && (e->tiles[k] & G2_ID_MASK) != G2_TALL) return 0;
-            if (module->kind == G2_MODULE_TREE
+            if (module->kind!=G2_MODULE_ISLAND && (m->geography ? !G2_GroundValue(m,k,e->tiles[k])
+                : ((e->tiles[k] & G2_ID_MASK) != G2_GRASS && (e->tiles[k] & G2_ID_MASK) != G2_TALL))) return 0;
+            if (module->kind != G2_MODULE_CLEARING
                 && (e->plan.flags[k] & (G2_PORT | G2_CORRIDOR))) return 0;
         }
     /* Separate generated footprints by one metatile. Native complete forest
@@ -121,6 +140,14 @@ static int CanPlace(const struct G2_Map *m, const struct G2_Entry *e,
         for (dx = x ? x - 1u : 0; dx <= x + module->width && dx < m->width; ++dx)
             if (e->plan.owner[dy * m->width + dx]) return 0;
     return 1;
+}
+
+static uint16_t ModuleValue(const struct G2_Map *m, const struct G2_Entry *e,
+                            const struct G2_Placement *p, const struct G2_Module *module,
+                            uint32_t index)
+{
+    (void)m; (void)e; (void)p;
+    return module->cells[index];
 }
 
 int G2_ModuleCellValid(const struct G2_Map *m, const struct G2_Entry *e,
@@ -139,8 +166,17 @@ int G2_ModuleCellValid(const struct G2_Map *m, const struct G2_Entry *e,
     ox = p->origin % m->width; oy = p->origin / m->width;
     return ModuleValid(module) && Soft(m,k) && x >= ox && y >= oy
         && x - ox < module->width && y - oy < module->height
-        && value == module->cells[(y - oy) * module->width + x - ox]
-        && (module->kind != G2_MODULE_TREE || !(e->plan.flags[k] & (G2_PORT | G2_CORRIDOR)));
+        && value == ModuleValue(m,e,p,module,(y - oy) * module->width + x - ox)
+        && (module->kind == G2_MODULE_CLEARING || !(e->plan.flags[k] & (G2_PORT | G2_CORRIDOR)));
+}
+
+static int Passable(const struct G2_Map *m,const struct G2_Entry *e,uint32_t k)
+{
+    uint16_t v=e->tiles[k];
+    if (v&G2_COLLISION_MASK) return 0;
+    if (!m->geography) return 1;
+    if (m->geography->media[k]==G2_MEDIUM_SEA) return (v>>12)==1u;
+    return (v>>12)!=1u;
 }
 
 /* Every call performs one cell, one heap pop/4 relaxations, one parent step,
@@ -154,18 +190,24 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
     if (e->phase == G2_PLAN_INIT)
     {
         uint8_t flags = 0;
+        s->position[k] = m->geography ? (uint16_t)(k%m->width) : G2_NO_NODE;
         if (Soft(m,k))
         {
             flags = G2_SOFT; ++p->softCells;
+            if (m->geography && m->geography->media[k]==G2_MEDIUM_DEEP
+                && (G2_Hash(w->seed^UINT32_C(0x4252414E),(int32_t)(k%m->width),(int32_t)(k/m->width))&127u)==0)
+                flags|=G2_BRANCH;
             for (d = 0; d < 4; ++d)
             {
-                uint16_t j = Neighbor(m,k,d);
-                if (j == G2_NO_NODE || (!Soft(m,j) && !(m->native[j] & G2_COLLISION_MASK)))
+                uint16_t j = Neighbor(m,s,k,d);
+                if ((j == G2_NO_NODE && !(m->native[k]&G2_COLLISION_MASK))
+                    || (j != G2_NO_NODE && !Soft(m,j) && !(m->native[j]&G2_COLLISION_MASK)
+                        && (!m->geography || m->geography->media[j] == m->geography->media[k])))
                     flags |= G2_PORT;
             }
         }
         p->flags[k] = flags; p->region[k] = 0; p->parent[k] = G2_NO_NODE; p->owner[k] = 0;
-        s->distance[k] = UINT32_MAX; s->position[k] = G2_NO_NODE;
+        s->distance[k] = UINT32_MAX;
         if (++s->cursor == n)
         {
             s->scan = 0; s->head = s->tail = 0; s->floodRegion = 0;
@@ -184,8 +226,8 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
             { s->root = (uint16_t)k; s->rootHash = hash; s->rootIsPort = (p->flags[k] & G2_PORT) != 0; }
             for (d = 0; d < 4; ++d)
             {
-                uint16_t j = Neighbor(m,k,d);
-                if (j != G2_NO_NODE && (p->flags[j] & G2_SOFT) && !p->region[j])
+                uint16_t j = Neighbor(m,s,k,d);
+                if (j != G2_NO_NODE && (p->flags[j] & G2_SOFT) && !p->region[j] && G2_SameDomain(m,k,j))
                 {
                     if (s->tail >= s->capacity) { Fallback(e,s); return; }
                     p->region[j] = s->floodRegion; s->queue[s->tail++] = j;
@@ -207,7 +249,7 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
         else
         {
             if (s->floodRegion) s->roots[s->floodRegion - 1u] = s->root;
-            s->cursor = 0; s->heapCount = 0; e->phase = G2_PLAN_ROOTS;
+            s->cursor = 0; s->heapCount = 0; s->head=s->tail=0; e->phase = G2_PLAN_ROOTS;
         }
     }
     else if (e->phase == G2_PLAN_ROOTS)
@@ -216,19 +258,38 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
         {
             uint16_t root = s->roots[k];
             s->distance[root] = 0; p->parent[root] = root;
-            if (!Push(s,root)) { Fallback(e,s); return; }
+            if (m->geography)
+            {
+                if (s->tail>=s->capacity) { Fallback(e,s); return; }
+                s->queue[s->tail++]=root;
+            }
+            else if (!Push(s,root)) { Fallback(e,s); return; }
             ++s->cursor;
         }
         else e->phase = G2_PLAN_PATHS;
     }
     else if (e->phase == G2_PLAN_PATHS)
     {
-        if (s->heapCount)
+        if (m->geography && s->head<s->tail)
+        {
+            uint32_t order;
+            k=s->queue[s->head++];
+            order=G2_Hash(w->seed^m->mapId,(int32_t)k,1)&3u;
+            for (d=0;d<4;++d)
+            {
+                uint16_t j=Neighbor(m,s,k,(d+order)&3u);
+                if (j==G2_NO_NODE || !(p->flags[j]&G2_SOFT) || p->region[j]!=p->region[k]
+                    || s->distance[j]!=UINT32_MAX) continue;
+                if (s->tail>=s->capacity) { Fallback(e,s); return; }
+                s->distance[j]=s->distance[k]+1u; p->parent[j]=(uint16_t)k; s->queue[s->tail++]=j;
+            }
+        }
+        else if (!m->geography && s->heapCount)
         {
             k = Pop(s);
             for (d = 0; d < 4; ++d)
             {
-                uint16_t j = Neighbor(m,k,d);
+                uint16_t j = Neighbor(m,s,k,d);
                 uint32_t cost, next, hash;
                 if (j == G2_NO_NODE || !(p->flags[j] & G2_SOFT) || p->region[k] != p->region[j]) continue;
                 hash = G2_Hash(w->seed ^ m->mapId ^ UINT32_C(0x50415448), j % m->width, j / m->width);
@@ -262,7 +323,7 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
         else if (s->scan < n)
         {
             k = s->scan++;
-            if (p->flags[k] & G2_PORT) { s->trace = (uint16_t)k; s->traceSteps = 0; }
+            if (p->flags[k] & (G2_PORT|G2_BRANCH)) { s->trace = (uint16_t)k; s->traceSteps = 0; }
         }
         else { s->cursor = 0; e->phase = G2_PLAN_PAINT; }
     }
@@ -270,10 +331,24 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
     {
         /* A root with no external ports is still a reserved reachable clearing. */
         if ((p->flags[k] & G2_SOFT) && p->parent[k] == k) p->flags[k] |= G2_CORRIDOR;
+        if (m->geography && m->geography->media[k]==G2_MEDIUM_DEEP && (p->flags[k]&G2_SOFT))
+        {
+            int open=(p->flags[k]&G2_CORRIDOR)!=0;
+            for (d=0;d<4;++d)
+            {
+                uint16_t j=Neighbor(m,s,k,d);
+                if (j!=G2_NO_NODE && p->region[j]==p->region[k] && (p->flags[j]&G2_CORRIDOR)) open=1;
+            }
+            if (open) e->tiles[k]=G2_GroundCell(m,e,w->seed,k,(G2_Hash(w->seed,(int32_t)(k%m->width),(int32_t)(k/m->width))&3u)==0);
+        }
         if (p->flags[k] & G2_CORRIDOR)
         {
-            if (k != e->encounterAnchor && (e->tiles[k] & G2_ID_MASK) != G2_SAND)
-                e->tiles[k] = (uint16_t)((m->native[k] & 0xFC00u) | G2_GRASS);
+            if (k != e->encounterAnchor)
+            {
+                if (m->geography) e->tiles[k]=G2_GroundCell(m,e,w->seed,k,0);
+                else if ((e->tiles[k]&G2_ID_MASK)!=G2_SAND)
+                    e->tiles[k]=(uint16_t)((m->native[k]&0xFC00u)|G2_GRASS);
+            }
             ++p->corridorCells;
         }
         if (++s->cursor == n) { s->cursor = 0; e->phase = G2_PLAN_COMPOSE; }
@@ -292,6 +367,15 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
             if (CanPlace(m,e,k,&m->catalog->modules[index]))
             { module = &m->catalog->modules[index]; moduleIndex = index; break; }
         }
+        if (module && m->geography)
+        {
+            static const uint8_t trees[G2_BIOME_COUNT]={90,220,245,18,60,150,35};
+            static const uint8_t ponds[G2_BIOME_COUNT]={45,80,150,4,50,230,10};
+            uint8_t biome=G2_CellBiome(m,e,w->seed,k);
+            threshold=module->kind==G2_MODULE_TREE ? trees[biome]
+                : module->kind==G2_MODULE_POND ? ponds[biome]
+                : module->kind==G2_MODULE_ISLAND ? 28u : threshold;
+        }
         if (module && (hash & 255u) < threshold)
         {
             uint32_t dx, dy;
@@ -303,7 +387,7 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
                 for (dx = 0; dx < module->width; ++dx)
                 {
                     uint32_t target = (k / m->width + dy) * m->width + k % m->width + dx;
-                    e->tiles[target] = module->cells[dy * module->width + dx];
+                    e->tiles[target] = ModuleValue(m,e,&p->placements[owner-1u],module,dy * module->width + dx);
                     p->owner[target] = owner; p->flags[target] |= G2_MODULE;
                 }
         }
@@ -322,9 +406,9 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
             k = s->queue[s->head++];
             for (d = 0; d < 4; ++d)
             {
-                uint16_t j = Neighbor(m,k,d);
+                uint16_t j = Neighbor(m,s,k,d);
                 if (j != G2_NO_NODE && p->region[j] == p->region[k]
-                    && !s->seen[j] && !(e->tiles[j] & G2_COLLISION_MASK))
+                    && !s->seen[j] && Passable(m,e,j))
                 {
                     if (s->tail >= s->capacity) { Fallback(e,s); return; }
                     s->seen[j] = 1; s->queue[s->tail++] = j;
@@ -334,6 +418,7 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
         else if (s->scan < p->regions)
         {
             uint16_t root = s->roots[s->scan++];
+            if (!Passable(m,e,root)) { Fallback(e,s); return; }
             s->head = 0; s->tail = 1; s->queue[0] = root; s->seen[root] = 1;
         }
         else { s->cursor = 0; e->phase = G2_PLAN_NAV_CHECK; }
@@ -341,8 +426,8 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
     else if (e->phase == G2_PLAN_NAV_CHECK)
     {
         if ((p->flags[k] & G2_SOFT)
-            && (((p->flags[k] & G2_PORT) && (e->tiles[k] & G2_COLLISION_MASK))
-                || (!(e->tiles[k] & G2_COLLISION_MASK) && !s->seen[k])))
+            && (((p->flags[k] & G2_PORT) && !Passable(m,e,k))
+                || (Passable(m,e,k) && !s->seen[k])))
         {
             if (!p->placementCount) { Fallback(e,s); return; }
             s->cursor = 0; e->phase = G2_PLAN_REPAIR;
@@ -367,7 +452,9 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
                 {
                     uint32_t target = (place->origin / m->width + dy) * m->width + place->origin % m->width + dx;
                     if (p->owner[target] != k + 1u || !(p->flags[target] & G2_MODULE)
-                        || !G2_ModuleCellValid(m,e,target,e->tiles[target]))
+                        || !Soft(m,target) || !G2_SameDomain(m,place->origin,target)
+                        || (module->kind!=G2_MODULE_CLEARING && (p->flags[target]&(G2_PORT|G2_CORRIDOR)))
+                        || e->tiles[target]!=ModuleValue(m,e,place,module,dy*module->width+dx))
                     { e->phase = G2_FAILED; return; }
                 }
             ++s->cursor;
@@ -381,7 +468,7 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
         const struct G2_Module *module = &m->catalog->modules[place->module];
         uint32_t target = (place->origin / m->width + k / module->width) * m->width
                           + place->origin % m->width + k % module->width;
-        e->tiles[target] = G2_RenderCell(m,w->seed,target);
+        e->tiles[target] = m->geography ? G2_GroundCell(m,e,w->seed,target,0) : G2_RenderCell(m,w->seed,target);
         if ((p->flags[target] & G2_CORRIDOR) && (e->tiles[target] & G2_ID_MASK) != G2_SAND)
             e->tiles[target] = (uint16_t)((m->native[target] & 0xFC00u) | G2_GRASS);
         p->owner[target] = 0; p->flags[target] &= (uint8_t)~G2_MODULE;
@@ -390,7 +477,7 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
     }
     else if (e->phase == G2_PLAN_FALLBACK)
     {
-        e->tiles[k] = G2_RenderCell(m,w->seed,k);
+        e->tiles[k] = m->native[k];
         if (k == e->encounterAnchor) e->tiles[k] = m->native[k];
         p->flags[k] = 0; p->owner[k] = 0; p->region[k] = 0; p->parent[k] = G2_NO_NODE;
         if (++s->cursor == n)

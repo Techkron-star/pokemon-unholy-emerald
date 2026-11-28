@@ -21,8 +21,14 @@ static bool32 HiddenUnlocked(u16 header)
 {
     if (!FlagGet(FLAG_IS_CHAMPION))
         return FALSE;
-    const struct WildPokemonHeader *wild = &gWildMonHeaders[header];
-    const struct MapHeader *map = Overworld_GetMapHeaderByGroupAndId(wild->mapGroup, wild->mapNum);
+    const struct MapHeader *map;
+    if (header == HEADER_NONE)
+        map = &gMapHeader;
+    else
+    {
+        const struct WildPokemonHeader *wild = &gWildMonHeaders[header];
+        map = Overworld_GetMapHeaderByGroupAndId(wild->mapGroup, wild->mapNum);
+    }
     if (map->events == NULL)
         return TRUE;
     for (u8 i = 0; i < map->events->objectEventCount; i++)

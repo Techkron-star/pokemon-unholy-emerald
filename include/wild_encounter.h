@@ -77,6 +77,10 @@ u32 ChooseWildMonIndex_Rocks(void);
 u32 ChooseHiddenMonIndex(void);
 bool32 MapHasNoEncounterData(void);
 enum TimeOfDay GetTimeOfDayForEncounters(u32 headerId, enum WildPokemonArea area);
+/* Generated habitats replace native slots. Distant summaries use the map's
+ * representative community. At() coordinates include MAP_OFFSET. */
+const struct WildPokemonInfo *GetWildMonInfoForArea(u32 headerId, enum WildPokemonArea area);
+const struct WildPokemonInfo *GetWildMonInfoAt(u32 headerId, enum WildPokemonArea area, s32 x, s32 y);
 
 // Read-only slot data for UI tools (Pokélocator). None of these call Random().
 // A weight of 0 means "not computable" (invalid slot, or hidden encounters).

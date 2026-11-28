@@ -23,6 +23,7 @@
 #include "trig.h"
 #include "pokedex_area_region_map.h"
 #include "wild_encounter.h"
+#include "genesis2/fauna.h"
 #include "window.h"
 #include "constants/region_map_sections.h"
 #include "constants/rgb.h"
@@ -313,6 +314,9 @@ static void FindMapsWithMon(enum Species species)
     // up to allow handling others.
     for (i = 0; sFeebasData[i][0] != NUM_SPECIES; i++)
     {
+        struct G2_Habitat habitat;
+        if (G2_GetMapHabitat((sFeebasData[i][1] << 8) | sFeebasData[i][2], -1, -1, &habitat))
+            continue;
         if (species == sFeebasData[i][0])
         {
             switch (sFeebasData[i][1])
@@ -335,12 +339,27 @@ static void FindMapsWithMon(enum Species species)
     // Add regular species to the area map
     for (i = 0; gWildMonHeaders[i].mapGroup != MAP_GROUP(MAP_UNDEFINED); i++)
     {
+        struct G2_Habitat habitat;
+        struct WildEncounterTypes generated;
+        const struct WildEncounterTypes *types = &gWildMonHeaders[i].encounterTypes[gAreaTimeOfDay];
         u32 headerSectionId = Overworld_GetMapHeaderByGroupAndId(gWildMonHeaders[i].mapGroup, gWildMonHeaders[i].mapNum)->regionMapSectionId;
 
         if (GetRegionMapType(headerSectionId) != currentRegionMapType)
             continue;
 
-        if (MapHasSpecies(&gWildMonHeaders[i].encounterTypes[gAreaTimeOfDay], headerSectionId, species))
+        /* A distant map uses its representative generated community. Its
+         * authored table must not claim the old desert's species after that
+         * region has become a forest. This is not a union of every patch. */
+        if (G2_GetMapHabitat(((u16)gWildMonHeaders[i].mapGroup << 8) | gWildMonHeaders[i].mapNum, -1, -1, &habitat))
+        {
+            generated.landMonsInfo = GetWildMonInfoForArea(i, WILD_AREA_LAND);
+            generated.waterMonsInfo = GetWildMonInfoForArea(i, WILD_AREA_WATER);
+            generated.rockSmashMonsInfo = GetWildMonInfoForArea(i, WILD_AREA_ROCKS);
+            generated.fishingMonsInfo = GetWildMonInfoForArea(i, WILD_AREA_FISHING);
+            generated.hiddenMonsInfo = GetWildMonInfoForArea(i, WILD_AREA_HIDDEN);
+            types = &generated;
+        }
+        if (MapHasSpecies(types, headerSectionId, species))
         {
             switch (gWildMonHeaders[i].mapGroup)
             {

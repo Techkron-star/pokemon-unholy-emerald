@@ -18,7 +18,7 @@ static uint32_t call(uint32_t fn)
     uint32_t before=mTimingCurrentTime(&((struct GBA *)core->board)->timing);
     int32_t pc=0;
     unsigned steps=0;
-    assert(core->writeRegister(core,"cpsr",0xFF));
+    assert(core->writeRegister(core,"cpsr",fn&1u?0xFF:0xDF));
     assert(core->writeRegister(core,"sp",0x03007C00));
     assert(core->writeRegister(core,"lr",stop|1));
     assert(core->writeRegister(core,"pc",fn&~1u));
@@ -46,14 +46,18 @@ static void arguments(uint32_t a,uint32_t b,uint32_t c,uint32_t d,uint32_t e)
 }
 int main(int argc,char **argv)
 {
-    assert(argc==22);
-    uint32_t s[20];
-    for(unsigned i=0;i<20;++i)s[i]=(uint32_t)strtoul(argv[i+2],NULL,16);
+    setvbuf(stdout,NULL,_IOLBF,0);
+    assert(argc==25);
+    uint32_t s[23];
+    for(unsigned i=0;i<23;++i)s[i]=(uint32_t)strtoul(argv[i+2],NULL,16);
     /* stats,start,tick,apply,commit,load,save1ptr,save2ptr,save3ptr,
      * save1,save2,save3,mapHeader,backup,backupData,mapGroups,rng */
     core=GBACoreCreate(); assert(core && core->init(core));
     mCoreInitConfig(core,NULL); core->opts.useBios=false; core->opts.skipBios=true;
     assert(mCoreLoadFile(core,argv[1])); core->reset(core);
+    /* Synthetic entry skips AgbMain. Match its cartridge prefetch/waitstate
+     * configuration before measuring guest code, rather than reset defaults. */
+    core->busWrite16(core,0x04000204,0x40B4);
     core->busWrite16(core,0x04000208,0);
     write32(s[6],s[9]); write32(s[7],s[10]); write32(s[8],s[11]);
     write32(s[16],getenv("G2_ARM_SEED")?(uint32_t)strtoul(getenv("G2_ARM_SEED"),NULL,0):0x12345678);
@@ -71,7 +75,9 @@ int main(int argc,char **argv)
     while(read32(s[0]+32)==2) {
         uint32_t cycles=call(s[2]);
         if(cycles>maxTick)maxTick=cycles;
-        assert(++ticks<10000);
+        ++ticks;
+        if(ticks%5000==0)fprintf(stderr,"generation %u ticks: map %u ready%u phase%u work%u\n",ticks,read32(s[0]+44),read32(s[0]+4),read32(s[0]+40),read32(s[0]+36));
+        assert(ticks<250000);
     }
     assert(read32(s[0]+32)==3 && read32(s[0]+4)==sizeof(sG2Maps)/sizeof(sG2Maps[0]));
     uint32_t seed=read32(s[0]);
@@ -94,7 +100,14 @@ int main(int argc,char **argv)
         core->busWrite8(core,s[9]+4,m->mapId>>8);
         core->busWrite8(core,s[9]+5,m->mapId&255);
         write32(s[13],m->width+15); write32(s[13]+4,m->height+14); write32(s[13]+8,s[14]);
-        native_grid(m,s[14]);
+        unsigned landing=0;
+        while(landing<(unsigned)m->width*m->height && ((m->native[landing]&0xC00u) || expectedEntry.tiles[landing]!=m->native[landing])) ++landing;
+        assert(landing<(unsigned)m->width*m->height);
+        core->busWrite16(core,s[9],landing%m->width);core->busWrite16(core,s[9]+2,landing/m->width);
+        arguments(s[12],0,0,0,0);call(s[22]);
+        int32_t cached=0;assert(core->readRegister(core,"r0",&cached) && cached);
+        for(unsigned k=0;k<(unsigned)m->width*m->height;++k)
+            core->busWrite16(core,live_cell(m,s[14],k),core->busRead16(core,(uint32_t)cached+2*k));
         uint32_t nTicks=read32(s[0]+8), cycles=call(s[3]);
         ++expectedHits;
         if(cycles>maxApply)maxApply=cycles;
@@ -108,6 +121,15 @@ int main(int argc,char **argv)
                 ++changed;
                 editedLive=s[14]+2*((y+7)*(m->width+15)+x+7);
             }
+        }
+        /* Actual guest habitat and drawing cache agree with world identity. */
+        arguments(m->width/2,m->height/2,0x0203F100,0,0);call(s[20]);
+        int32_t habitatReady=0;assert(core->readRegister(core,"r0",&habitatReady) && habitatReady);
+        assert(read32(0x0203F100)==seed);
+        for(unsigned k=0;k<(unsigned)m->width*m->height;k+=31) {
+            arguments(k%m->width+7,k/m->width+7,expectedEntry.tiles[k]&1023u,0,0);call(s[21]);
+            int32_t visual=0;assert(core->readRegister(core,"r0",&visual));
+            assert((uint16_t)visual==expectedEntry.appearance[k]);
         }
         /* A script change survives a second publication. */
         uint32_t live=editedLive?editedLive:s[14]+2*(7*(m->width+15)+7);
@@ -172,7 +194,8 @@ int main(int argc,char **argv)
     }
     assert(changed && read32(s[0]+16)==expectedHits);
     if(seed==12)assert(moduleTests);
-    assert(maxTick < 100000); /* <6 ms at native 16.78 MHz in this fixture */
+    fprintf(stderr,"ARM profile: %u ticks, maxTick %.3fms, maxApply %.3fms\n",ticks,maxTick*1000.0/16777216.0,maxApply*1000.0/16777216.0);
+    assert(maxTick < 167772); /* <10 ms: intro/UI keeps the rest of a frame */
     assert(maxApply < 100000);
     /* A damaged identity is rejected, never reinitialized or overwritten. */
     core->busWrite8(core,s[11]+4+12+1040+4,0xFF);

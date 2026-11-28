@@ -431,6 +431,7 @@ static const u16 sMainMenuTextPal[] = INCGFX_U16("graphics/interface/main_menu_t
 
 static const u8 sTextColor_Headers[] = {TEXT_DYNAMIC_COLOR_1, TEXT_DYNAMIC_COLOR_2, TEXT_DYNAMIC_COLOR_3};
 static const u8 sTextColor_MenuInfo[] = {TEXT_DYNAMIC_COLOR_1, TEXT_COLOR_WHITE, TEXT_DYNAMIC_COLOR_3};
+static EWRAM_DATA bool8 sOpenCreatorFromTitle = FALSE;
 
 static const struct BgTemplate sMainMenuBgTemplates[] = {
     {
@@ -588,6 +589,12 @@ static void VBlankCB_MainMenu(void)
 void CB2_InitMainMenu(void)
 {
     InitMainMenu(FALSE);
+}
+
+void G2Creator_OpenFromTitle(void)
+{
+    sOpenCreatorFromTitle=TRUE;
+    SetMainCallback2(CB2_InitMainMenu);
 }
 
 void CB2_ReinitMainMenu(void)
@@ -970,6 +977,12 @@ static bool8 HandleMainMenuInput(u8 taskId)
 
 static void Task_HandleMainMenuInput(u8 taskId)
 {
+    if (sOpenCreatorFromTitle && !gPaletteFade.active)
+    {
+        sOpenCreatorFromTitle=FALSE;
+        gTasks[taskId].func=Task_G2CreatorInit;
+        return;
+    }
     if (HandleMainMenuInput(taskId))
         gTasks[taskId].func = Task_HighlightSelectedMainMenuItem;
 }
@@ -1340,6 +1353,8 @@ static EWRAM_DATA u8 sSeedChars[G2_CREATOR_SEED_LENGTH] = {0};
 static EWRAM_DATA u8 sSeedDraft[G2_CREATOR_SEED_LENGTH] = {0};
 static EWRAM_DATA u8 sCreatorRow = 0, sSeedPos = 0;
 static EWRAM_DATA u32 sLastReady = 0;
+static EWRAM_DATA u8 sCreatorLotad = 0;
+static EWRAM_DATA bool8 sCreatorHasLotad = FALSE;
 static const char sSeedAscii[] = " ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-";
 static const u8 sSeedGlyphs[] = _(" ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-");
 static const struct WindowTemplate sCreatorWindows[] =
@@ -1348,13 +1363,18 @@ static const struct WindowTemplate sCreatorWindows[] =
      .height = 18, .paletteNum = 15, .baseBlock = 1},
     DUMMY_WIN_TEMPLATE
 };
+static const struct BgTemplate sCreatorBg =
+{
+    .bg=0,.charBaseIndex=0,.mapBaseIndex=31,.screenSize=0,
+    .paletteMode=0,.priority=0,.baseTile=0
+};
 
 static const u8 *const sCreatorNamesEs[] =
 {
     COMPOUND_STRING("Semilla"), COMPOUND_STRING("Terreno"),
     COMPOUND_STRING("Dificultad"), COMPOUND_STRING("Idioma"),
     COMPOUND_STRING("Texto"), COMPOUND_STRING("Nemesis+"),
-    COMPOUND_STRING("Mutaciones+"), COMPOUND_STRING("Fauna+"),
+    COMPOUND_STRING("Mutaciones+"), COMPOUND_STRING("Fauna"),
     COMPOUND_STRING("Animaciones"), COMPOUND_STRING("Crear mundo")
 };
 static const u8 *const sCreatorNamesEn[] =
@@ -1362,13 +1382,14 @@ static const u8 *const sCreatorNamesEn[] =
     COMPOUND_STRING("Seed"), COMPOUND_STRING("Terrain"),
     COMPOUND_STRING("Difficulty"), COMPOUND_STRING("Language"),
     COMPOUND_STRING("Text"), COMPOUND_STRING("Nemesis+"),
-    COMPOUND_STRING("Mutations+"), COMPOUND_STRING("Wildlife+"),
+    COMPOUND_STRING("Mutations+"), COMPOUND_STRING("Wildlife"),
     COMPOUND_STRING("Animations"), COMPOUND_STRING("Create world")
 };
 
 static void CreatorPrint(u8 x, u8 y, const u8 *str)
 {
-    AddTextPrinterParameterized3(0, FONT_SMALL, x, y, sTextColor_Headers, TEXT_SKIP_DRAW, str);
+    static const u8 colors[]={TEXT_COLOR_WHITE,TEXT_COLOR_DARK_GRAY,TEXT_COLOR_LIGHT_GRAY};
+    AddTextPrinterParameterized3(0, FONT_SMALL, x, y, colors, TEXT_SKIP_DRAW, str);
 }
 
 static const u8 *CreatorLang(const u8 *es, const u8 *en)
@@ -1484,6 +1505,17 @@ static void CreatorDrawBoot(bool32 failed)
     u32 i;
     u32 total = G2_RuntimeMapCount();
     u32 ready = gGenesis2Stats.mapsReady;
+    if (!sCreatorHasLotad && !failed)
+    {
+        u16 id=CreateMonPicSprite_Affine(SPECIES_LOTAD,FALSE,0,MON_PIC_AFFINE_FRONT,198,120,14,TAG_NONE);
+        if (id<MAX_SPRITES)
+        {
+            sCreatorLotad=(u8)id; sCreatorHasLotad=TRUE;
+            gSprites[id].callback=SpriteCallbackDummy;
+            gSprites[id].oam.priority=0;
+            SetGpuRegBits(REG_OFFSET_DISPCNT,DISPCNT_OBJ_ON|DISPCNT_OBJ_1D_MAP);
+        }
+    }
     FillWindowPixelBuffer(0, PIXEL_FILL(1));
     CreatorPrint(4, 4, COMPOUND_STRING("GENESIS ENGINE 2"));
     FillWindowPixelRect(0, PIXEL_FILL(3), 4, 15, 210, 1);
@@ -1533,6 +1565,11 @@ static void CreatorDrawBoot(bool32 failed)
 static void Task_G2CreatorLeave(u8 taskId)
 {
     if (gPaletteFade.active) return;
+    if (sCreatorHasLotad)
+    {
+        FreeAndDestroyMonPicSprite(sCreatorLotad);
+        sCreatorHasLotad=FALSE;
+    }
     ClearWindowTilemap(0);
     FreeAllWindowBuffers();
     if (gTasks[taskId].data[0])
@@ -1563,6 +1600,8 @@ static void Task_G2CreatorBoot(u8 taskId)
     if (JOY_NEW(B_BUTTON))
     {
         G2Creator_Cancel();
+        if (sCreatorHasLotad) FreeAndDestroyMonPicSprite(sCreatorLotad);
+        sCreatorHasLotad=FALSE;
         gTasks[taskId].func = Task_G2CreatorInput;
         CreatorDraw();
         return;
@@ -1573,6 +1612,8 @@ static void Task_G2CreatorBoot(u8 taskId)
         else
         {
             G2Creator_Cancel();
+            if (sCreatorHasLotad) FreeAndDestroyMonPicSprite(sCreatorLotad);
+            sCreatorHasLotad=FALSE;
             gTasks[taskId].func = Task_G2CreatorInput;
             CreatorDraw();
         }
@@ -1663,7 +1704,13 @@ static void Task_G2CreatorInit(u8 taskId)
     G2Creator_Defaults(&sCreator);
     memset(sSeedChars, 0, sizeof(sSeedChars));
     sCreatorRow = 0;
+    SetVBlankCallback(NULL);
     SetGpuReg(REG_OFFSET_DISPCNT, 0);
+    ScanlineEffect_Stop();
+    FreeAllWindowBuffers();
+    ResetSpriteData();
+    FreeAllSpritePalettes();
+    DmaFill16(3,0,(void *)VRAM,VRAM_SIZE);
     SetGpuReg(REG_OFFSET_WIN0H, 0);
     SetGpuReg(REG_OFFSET_WIN0V, 0);
     SetGpuReg(REG_OFFSET_WININ, 0);
@@ -1671,7 +1718,7 @@ static void Task_G2CreatorInit(u8 taskId)
     SetGpuReg(REG_OFFSET_BLDCNT, 0);
     SetGpuReg(REG_OFFSET_BLDY, 0);
     ResetBgsAndClearDma3BusyFlags(0);
-    InitBgsFromTemplates(0, sMainMenuBgTemplates, ARRAY_COUNT(sMainMenuBgTemplates));
+    InitBgsFromTemplates(0, &sCreatorBg, 1);
     ChangeBgX(0, 0, BG_COORD_SET);
     ChangeBgY(0, 0, BG_COORD_SET);
     if (!InitWindowsUnchecked(sCreatorWindows))
@@ -1685,6 +1732,7 @@ static void Task_G2CreatorInit(u8 taskId)
     DeactivateAllTextPrinters();
     CreatorDraw();
     ShowBg(0);
+    SetVBlankCallback(VBlankCB_MainMenu);
     BeginNormalPaletteFade(PALETTES_ALL, 0, 16, 0, RGB_BLACK);
     gTasks[taskId].func = Task_G2CreatorInput;
 }

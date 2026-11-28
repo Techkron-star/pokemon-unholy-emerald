@@ -69,22 +69,9 @@ enum WildPokemonArea Pokelocator_GetMethodArea(u8 method)
 
 const struct WildPokemonInfo *Pokelocator_GetSearchInfo(u16 headerId, u8 method)
 {
-    if (headerId == HEADER_NONE || method >= POKELOCATOR_METHOD_COUNT)
+    if (method >= POKELOCATOR_METHOD_COUNT)
         return NULL;
-    // Validate the header before indexing it (including stale/invalid requests).
-    for (u16 i = 0; i <= headerId; i++)
-        if (gWildMonHeaders[i].mapGroup == MAP_GROUP(MAP_UNDEFINED))
-            return NULL;
-    enum WildPokemonArea area = Pokelocator_GetMethodArea(method);
-    const struct WildEncounterTypes *types = &gWildMonHeaders[headerId].encounterTypes[GetTimeOfDayForEncounters(headerId, area)];
-    switch (area)
-    {
-    case WILD_AREA_LAND: return types->landMonsInfo;
-    case WILD_AREA_WATER: return types->waterMonsInfo;
-    case WILD_AREA_ROCKS: return types->rockSmashMonsInfo;
-    case WILD_AREA_FISHING: return types->fishingMonsInfo;
-    default: return types->hiddenMonsInfo;
-    }
+    return GetWildMonInfoForArea(headerId, Pokelocator_GetMethodArea(method));
 }
 
 static u8 SearchSlotWeight(const struct WildPokemonInfo *info, u16 species, u8 method, u8 slot)
@@ -284,7 +271,6 @@ void Pokelocator_BuildListForHeader(struct PokelocatorList *list, u32 headerId, 
     {
         WILD_AREA_LAND, WILD_AREA_WATER, WILD_AREA_ROCKS, WILD_AREA_FISHING, WILD_AREA_HIDDEN
     };
-    const struct WildPokemonHeader *header = &gWildMonHeaders[headerId];
     u8 i;
 
     Pokelocator_ClearList(list);
@@ -292,27 +278,7 @@ void Pokelocator_BuildListForHeader(struct PokelocatorList *list, u32 headerId, 
     for (i = 0; i < ARRAY_COUNT(areas); i++)
     {
         enum WildPokemonArea area = areas[i];
-        const struct WildEncounterTypes *types = &header->encounterTypes[GetTimeOfDayForEncounters(headerId, area)];
-        const struct WildPokemonInfo *info;
-
-        switch (area)
-        {
-        case WILD_AREA_LAND:
-            info = types->landMonsInfo;
-            break;
-        case WILD_AREA_WATER:
-            info = types->waterMonsInfo;
-            break;
-        case WILD_AREA_ROCKS:
-            info = types->rockSmashMonsInfo;
-            break;
-        case WILD_AREA_FISHING:
-            info = types->fishingMonsInfo;
-            break;
-        default:
-            info = types->hiddenMonsInfo;
-            break;
-        }
+        const struct WildPokemonInfo *info = GetWildMonInfoForArea(headerId, area);
         Pokelocator_AddArea(list, area, info, area == WILD_AREA_HIDDEN ? reveal : NULL);
     }
 }
@@ -443,6 +409,15 @@ u8 Pokelocator_BuildZone(struct PokelocatorZone *zone, u16 mapGroup, u16 mapNum)
             zone->current = zone->count;
         }
         zone->headerIds[zone->count++] = headerId;
+    }
+    /* A generated pond or diving habitat may have no authored encounter
+     * header. NONE remains the engine's sentinel; this UI entry denotes only
+     * the player's current generated habitat and is never array-indexed. */
+    if (isPlayerMap && GetCurrentMapWildMonHeaderId() == HEADER_NONE
+        && !MapHasNoEncounterData() && zone->count < POKELOCATOR_MAX_ZONE_MAPS)
+    {
+        zone->current = zone->count;
+        zone->headerIds[zone->count++] = HEADER_NONE;
     }
     return zone->count;
 }

@@ -59,6 +59,9 @@ jobs:
           make -C tools/genesis genesis2-asan
           make -C tools/genesis genesis2-topology-test
           make -C tools/genesis genesis2-topology-asan
+          make -C tools/genesis genesis2-climate-test genesis2-fauna-test genesis2-geography-test
+          python3 tools/genesis/genesis2_visuals_test.py
+          python3 tools/genesis/genesis2_fauna_adapter_test.py --sanitize
 
       - name: Compilar
         run: make GBAX=1 -j$(nproc) -O all

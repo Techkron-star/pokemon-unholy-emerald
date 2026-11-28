@@ -136,8 +136,11 @@ int main(void)
 {
     const struct G2_Map *pilot=NULL;
     for(unsigned i=0;i<sizeof(sG2Maps)/sizeof(sG2Maps[0]);++i)
-        if(G2_HasTopology(&sG2Maps[i]))pilot=&sG2Maps[i];
-    assert(pilot && pilot->catalog->count==2);
+        if(G2_HasTopology(&sG2Maps[i]) && sG2Maps[i].width==50 && sG2Maps[i].height==20)pilot=&sG2Maps[i];
+    assert(pilot && pilot->catalog->count>=2);
+    struct G2_Map legacy=*pilot;
+    legacy.geography=NULL;
+    pilot=&legacy;
     unsigned trees=0;
     for(unsigned seed=0;seed<1000;++seed){
         struct G2_World w;struct G2_Entry e;

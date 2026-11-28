@@ -555,7 +555,6 @@ static void RemoveDexNavWindowAndGfx(void)
     RemoveWindow(sDexNavSearchDataPtr->windowId);
 }
 
-
 //////////////////////
 ////DEXNAV SEARCH/////
 //////////////////////
@@ -691,7 +690,6 @@ static bool8 DexNavPickTile(enum EncounterType environment, u8 areaX, u8 areaY, 
 
     return ret;
 }
-
 
 static bool8 TryStartHiddenMonFieldEffect(enum EncounterType environment, u8 xSize, u8 ySize, bool8 smallScan)
 {
@@ -1008,7 +1006,6 @@ static void RevealHiddenMon(void)
         DestroySprite(&gSprites[sDexNavSearchDataPtr->exclamationSpriteId]);
         sDexNavSearchDataPtr->exclamationSpriteId = MAX_SPRITES;
     }
-
 
     if (!GetSetPokedexFlag(SpeciesToNationalPokedexNum(species), FLAG_GET_SEEN))
     {
@@ -1474,19 +1471,19 @@ static u8 DexNavGeneratePotential(u8 searchLevel)
 static u8 GetEncounterLevelFromMapData(enum Species species, enum EncounterType environment)
 {
     u32 headerId = GetCurrentMapWildMonHeaderId();
-    enum TimeOfDay timeOfDay;
+
     u8 min = MAX_LEVEL;
     u8 max = 0;
     u8 i;
 
-    if (headerId == HEADER_NONE)
+    if (headerId == HEADER_NONE && MapHasNoEncounterData())
         return MON_LEVEL_NONEXISTENT;
 
     switch (environment)
     {
     case ENCOUNTER_TYPE_LAND:    // grass
-        timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_LAND);
-        const struct WildPokemonInfo *landMonsInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].landMonsInfo;
+
+        const struct WildPokemonInfo *landMonsInfo = GetWildMonInfoForArea(headerId, WILD_AREA_LAND);
 
         if (landMonsInfo == NULL)
             return MON_LEVEL_NONEXISTENT; //Hidden Pokémon should only appear on walkable tiles or surf tiles
@@ -1501,8 +1498,8 @@ static u8 GetEncounterLevelFromMapData(enum Species species, enum EncounterType 
         }
         break;
     case ENCOUNTER_TYPE_WATER:    //water
-        timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_WATER);
-        const struct WildPokemonInfo *waterMonsInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].waterMonsInfo;
+
+        const struct WildPokemonInfo *waterMonsInfo = GetWildMonInfoForArea(headerId, WILD_AREA_WATER);
 
         if (waterMonsInfo == NULL)
             return MON_LEVEL_NONEXISTENT; //Hidden Pokémon should only appear on walkable tiles or surf tiles
@@ -1517,8 +1514,8 @@ static u8 GetEncounterLevelFromMapData(enum Species species, enum EncounterType 
         }
         break;
     case ENCOUNTER_TYPE_HIDDEN:
-        timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_HIDDEN);
-        const struct WildPokemonInfo *hiddenMonsInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].hiddenMonsInfo;
+
+        const struct WildPokemonInfo *hiddenMonsInfo = GetWildMonInfoForArea(headerId, WILD_AREA_HIDDEN);
 
         if (hiddenMonsInfo == NULL)
             return MON_LEVEL_NONEXISTENT;
@@ -1547,7 +1544,6 @@ static u8 GetEncounterLevelFromMapData(enum Species species, enum EncounterType 
 
     return RandomUniform(RNG_DEXNAV_ENCOUNTER_LEVEL, min, max);
 }
-
 
 ///////////
 /// GUI ///
@@ -1697,9 +1693,8 @@ static bool8 CapturedAllLandMons(u32 headerId)
     u16 i;
     enum Species species;
     int count = 0;
-    enum TimeOfDay timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_LAND);
 
-    const struct WildPokemonInfo *landMonsInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].landMonsInfo;
+    const struct WildPokemonInfo *landMonsInfo = GetWildMonInfoForArea(headerId, WILD_AREA_LAND);
 
     if (landMonsInfo != NULL)
     {
@@ -1730,9 +1725,8 @@ static bool8 CapturedAllWaterMons(u32 headerId)
     u32 i;
     enum Species species;
     u8 count = 0;
-    enum TimeOfDay timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_WATER);
 
-    const struct WildPokemonInfo *waterMonsInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].waterMonsInfo;
+    const struct WildPokemonInfo *waterMonsInfo = GetWildMonInfoForArea(headerId, WILD_AREA_WATER);
 
     if (waterMonsInfo != NULL)
     {
@@ -1761,9 +1755,8 @@ static bool8 CapturedAllHiddenMons(u32 headerId)
     u32 i;
     enum Species species;
     u8 count = 0;
-    enum TimeOfDay timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_HIDDEN);
 
-        const struct WildPokemonInfo *hiddenMonsInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].hiddenMonsInfo;
+    const struct WildPokemonInfo *hiddenMonsInfo = GetWildMonInfoForArea(headerId, WILD_AREA_HIDDEN);
 
     if (hiddenMonsInfo != NULL)
     {
@@ -1790,7 +1783,7 @@ static bool8 CapturedAllHiddenMons(u32 headerId)
 static void DexNavLoadCapturedAllSymbols(void)
 {
     u32 headerId = GetCurrentMapWildMonHeaderId();
-    if (headerId == HEADER_NONE)
+    if (headerId == HEADER_NONE && MapHasNoEncounterData())
         return;
 
     LoadCompressedSpriteSheetUsingHeap(&sCapturedAllPokemonSpriteSheet);
@@ -1905,17 +1898,15 @@ static void DexNavLoadEncounterData(void)
     enum Species species;
     u32 i;
     u32 headerId = GetCurrentMapWildMonHeaderId();
-    enum TimeOfDay timeOfDay;
 
-    if (headerId == HEADER_NONE)
+    if (headerId == HEADER_NONE && MapHasNoEncounterData())
         return;
 
-    timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_LAND);
-    const struct WildPokemonInfo *landMonsInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].landMonsInfo;
-    timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_WATER);
-    const struct WildPokemonInfo *waterMonsInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].waterMonsInfo;
-    timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_HIDDEN);
-    const struct WildPokemonInfo *hiddenMonsInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].hiddenMonsInfo;
+    const struct WildPokemonInfo *landMonsInfo = GetWildMonInfoForArea(headerId, WILD_AREA_LAND);
+
+    const struct WildPokemonInfo *waterMonsInfo = GetWildMonInfoForArea(headerId, WILD_AREA_WATER);
+
+    const struct WildPokemonInfo *hiddenMonsInfo = GetWildMonInfoForArea(headerId, WILD_AREA_HIDDEN);
 
     // nop struct data
     memset(sDexNavUiDataPtr->landSpecies, 0, sizeof(sDexNavUiDataPtr->landSpecies));
@@ -2496,11 +2487,10 @@ bool32 TryFindHiddenPokemon(void)
         enum Species species;
         enum EncounterType environment;
 
-        if (headerId == HEADER_NONE)
+        if (headerId == HEADER_NONE && MapHasNoEncounterData())
             return FALSE;
 
-        enum TimeOfDay timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_HIDDEN);
-        const struct WildPokemonInfo *hiddenMonsInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].hiddenMonsInfo;
+        const struct WildPokemonInfo *hiddenMonsInfo = GetWildMonInfoForArea(headerId, WILD_AREA_HIDDEN);
         bool8 isHiddenMon = FALSE;
 
         // while you can still technically find hidden Pokémon if there are not hidden-only Pokémon on a map,
@@ -2525,12 +2515,12 @@ bool32 TryFindHiddenPokemon(void)
             }
             else
             {
-                species = gWildMonHeaders[headerId].encounterTypes[timeOfDay].landMonsInfo->wildPokemon[ChooseWildMonIndex_Land()].species;
+                species = GetWildMonInfoForArea(headerId, WILD_AREA_LAND)->wildPokemon[ChooseWildMonIndex_Land()].species;
                 environment = ENCOUNTER_TYPE_LAND;
             }
             break;
         case 1: // water
-            if (TestPlayerAvatarFlags(PLAYER_AVATAR_FLAG_SURFING))
+            if (TestPlayerAvatarFlags(PLAYER_AVATAR_FLAG_SURFING | PLAYER_AVATAR_FLAG_UNDERWATER))
             {
                 if (Random() % 100 < HIDDEN_MON_PROBABILTY)
                 {
@@ -2543,7 +2533,7 @@ bool32 TryFindHiddenPokemon(void)
                 }
                 else
                 {
-                    species = gWildMonHeaders[headerId].encounterTypes[timeOfDay].waterMonsInfo->wildPokemon[ChooseWildMonIndex_Water()].species;
+                    species = GetWildMonInfoForArea(headerId, WILD_AREA_WATER)->wildPokemon[ChooseWildMonIndex_Water()].species;
                     environment = ENCOUNTER_TYPE_WATER;
 
                 }

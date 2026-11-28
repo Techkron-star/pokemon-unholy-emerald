@@ -1,4 +1,5 @@
 #include "global.h"
+#include "genesis2/creator.h"
 #include "battle_setup.h"
 #include "battle_pike.h"
 #include "battle_pyramid.h"
@@ -24,6 +25,7 @@
 #include "script.h"
 #include "tv.h"
 #include "wild_encounter.h"
+#include "genesis2/fauna.h"
 #include "battle_debug.h"
 #include "battle_pike.h"
 #include "battle_pyramid.h"
@@ -65,6 +67,25 @@ EWRAM_DATA static u32 sFeebasRngValue = 0;
 EWRAM_DATA bool8 gIsFishingEncounter = 0;
 EWRAM_DATA bool8 gIsSurfingEncounter = 0;
 EWRAM_DATA u8 gChainFishingDexNavStreak = 0;
+
+/* Small, rewindable native cache. Each bounded pure construction runs only
+ * when an ecological region/context changes, never consumes battle RNG, and
+ * keeps the native slot format used by abilities, Repel, DexNav and rods. */
+EWRAM_DATA static struct G2_Habitat sFaunaHabitat = {0};
+EWRAM_DATA static bool8 sFaunaCached = FALSE;
+EWRAM_DATA static u8 sFaunaValid[G2_FAUNA_AREA_COUNT] = {0};
+EWRAM_DATA static struct WildPokemon sFaunaMons[G2_FAUNA_AREA_COUNT][G2_FAUNA_MAX_SLOTS] = {0};
+EWRAM_DATA static struct WildPokemonInfo sFaunaInfo[G2_FAUNA_AREA_COUNT] = {0};
+
+STATIC_ASSERT((unsigned)WILD_AREA_LAND == (unsigned)G2_FAUNA_LAND
+              && (unsigned)WILD_AREA_WATER == (unsigned)G2_FAUNA_WATER
+              && (unsigned)WILD_AREA_ROCKS == (unsigned)G2_FAUNA_ROCKS
+              && (unsigned)WILD_AREA_FISHING == (unsigned)G2_FAUNA_FISHING
+              && (unsigned)WILD_AREA_HIDDEN == (unsigned)G2_FAUNA_HIDDEN, FaunaAreasMatchNativeAreas);
+STATIC_ASSERT(NUM_LAND_MONS_ENCOUNTER_SLOTS == 12 && NUM_WATER_MONS_ENCOUNTER_SLOTS == 5
+              && NUM_ROCK_SMASH_MONS_ENCOUNTER_SLOTS == 5
+              && NUM_FISHING_MONS_ENCOUNTER_SLOTS == 10 && NUM_HIDDEN_MONS_ENCOUNTER_SLOTS == 3,
+              FaunaSlotsMatchNativeSlots);
 
 #include "data/wild_encounters.h"
 
@@ -115,6 +136,12 @@ bool8 CheckFeebasAtCoords(s16 x, s16 y)
     u16 feebasSpots[NUM_FEEBAS_SPOTS];
     u8 route119Section = 0;
     u16 spotId;
+    struct G2_Habitat habitat;
+
+    /* Authored Route119 spot numbers have no meaning after geography moves.
+     * Procedural Feebas belongs to its freshwater ecological community. */
+    if (G2_GetHabitat(x - MAP_OFFSET, y - MAP_OFFSET, &habitat))
+        return FALSE;
 
     if (gSaveBlock1Ptr->location.mapGroup == MAP_GROUP(MAP_ROUTE119)
      && gSaveBlock1Ptr->location.mapNum == MAP_NUM(MAP_ROUTE119))
@@ -293,7 +320,6 @@ u8 GetWaterEncounterSlotForMatchCall(void)
         return 4;
 }
 
-
 // NUM_ROCK_SMASH_MONS_ENCOUNTER_SLOTS
 u32 ChooseWildMonIndex_Rocks(void)
 {
@@ -452,6 +478,96 @@ u16 GetCurrentMapWildMonHeaderId(void)
     return HEADER_NONE;
 }
 
+static bool32 SameHabitat(const struct G2_Habitat *a, const struct G2_Habitat *b)
+{
+    return a->seed == b->seed && a->regionKey == b->regionKey
+        && a->biome == b->biome && a->secondaryBiome == b->secondaryBiome
+        && a->blend == b->blend && a->progression == b->progression
+        && a->habitatFlags == b->habitatFlags;
+}
+
+static const struct WildPokemonInfo *FaunaInfoAt(enum WildPokemonArea area, const struct G2_Habitat *source)
+{
+    const struct G2_Habitat habitat = *source;
+    struct G2_FaunaSlot slots[G2_FAUNA_MAX_SLOTS];
+    size_t count, i;
+    if ((u32)area >= G2_FAUNA_AREA_COUNT)
+        return NULL;
+    if (!sFaunaCached || !SameHabitat(&sFaunaHabitat, &habitat))
+    {
+        sFaunaHabitat = habitat;
+        memset(sFaunaValid, 0, sizeof(sFaunaValid));
+        sFaunaCached = TRUE;
+    }
+    if (!sFaunaValid[area])
+    {
+        count = G2_FaunaBuild(&habitat, (unsigned)area, slots, ARRAY_COUNT(slots));
+        sFaunaValid[area] = count ? 1 : 2;
+        if (!count) return NULL;
+        for (i = 0; i < count; ++i)
+        {
+            sFaunaMons[area][i].species = (enum Species)slots[i].species;
+            sFaunaMons[area][i].minLevel = slots[i].minLevel;
+            sFaunaMons[area][i].maxLevel = slots[i].maxLevel;
+        }
+        sFaunaInfo[area].encounterRate = G2_FaunaRate(&habitat, (unsigned)area);
+        sFaunaInfo[area].wildPokemon = sFaunaMons[area];
+    }
+    return sFaunaValid[area] == 1 ? &sFaunaInfo[area] : NULL;
+}
+
+static bool32 IsFaunaInfo(const struct WildPokemonInfo *info)
+{
+    u32 area;
+    for (area = 0; area < G2_FAUNA_AREA_COUNT; ++area)
+        if (info == &sFaunaInfo[area]) return TRUE;
+    return FALSE;
+}
+
+static const struct WildPokemonInfo *NativeInfo(u32 headerId, enum WildPokemonArea area, enum TimeOfDay time)
+{
+    const struct WildEncounterTypes *types;
+    if (headerId >= ARRAY_COUNT(gWildMonHeaders) - 1 || (u32)time >= TIMES_OF_DAY_COUNT)
+        return NULL;
+    types = &gWildMonHeaders[headerId].encounterTypes[time];
+    switch (area)
+    {
+    case WILD_AREA_LAND: return types->landMonsInfo;
+    case WILD_AREA_WATER: return types->waterMonsInfo;
+    case WILD_AREA_ROCKS: return types->rockSmashMonsInfo;
+    case WILD_AREA_FISHING: return types->fishingMonsInfo;
+    case WILD_AREA_HIDDEN: return types->hiddenMonsInfo;
+    }
+    return NULL;
+}
+
+const struct WildPokemonInfo *GetWildMonInfoAt(u32 headerId, enum WildPokemonArea area, s32 x, s32 y)
+{
+    struct G2_Habitat habitat;
+    if (!(G2Creator_GetFeatureFlags()&G2_CREATOR_ENCOUNTERS)) return NULL;
+    bool32 current = headerId == HEADER_NONE
+        || (headerId < ARRAY_COUNT(gWildMonHeaders) - 1
+            && gWildMonHeaders[headerId].mapGroup == gSaveBlock1Ptr->location.mapGroup
+            && gWildMonHeaders[headerId].mapNum == gSaveBlock1Ptr->location.mapNum);
+    if (current)
+    {
+        if (G2_GetHabitat(x - MAP_OFFSET, y - MAP_OFFSET, &habitat))
+            return FaunaInfoAt(area, &habitat);
+    }
+    else if (headerId < ARRAY_COUNT(gWildMonHeaders) - 1
+        && G2_GetMapHabitat(((u16)gWildMonHeaders[headerId].mapGroup << 8)
+                            | gWildMonHeaders[headerId].mapNum, -1, -1, &habitat))
+        return FaunaInfoAt(area, &habitat);
+    return NativeInfo(headerId, area, GetTimeOfDayForEncounters(headerId, area));
+}
+
+const struct WildPokemonInfo *GetWildMonInfoForArea(u32 headerId, enum WildPokemonArea area)
+{
+    s16 x, y;
+    PlayerGetDestCoords(&x, &y);
+    return GetWildMonInfoAt(headerId, area, x, y);
+}
+
 enum TimeOfDay GetTimeOfDayForEncounters(u32 headerId, enum WildPokemonArea area)
 {
     const struct WildPokemonInfo *wildMonInfo;
@@ -463,25 +579,7 @@ enum TimeOfDay GetTimeOfDayForEncounters(u32 headerId, enum WildPokemonArea area
     if (InBattlePike() || CurrentBattlePyramidLocation() != PYRAMID_LOCATION_NONE)
         return OW_TIME_OF_DAY_FALLBACK;
 
-    switch (area)
-    {
-    default:
-    case WILD_AREA_LAND:
-        wildMonInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].landMonsInfo;
-        break;
-    case WILD_AREA_WATER:
-        wildMonInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].waterMonsInfo;
-        break;
-    case WILD_AREA_ROCKS:
-        wildMonInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].rockSmashMonsInfo;
-        break;
-    case WILD_AREA_FISHING:
-        wildMonInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].fishingMonsInfo;
-        break;
-    case WILD_AREA_HIDDEN:
-        wildMonInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].hiddenMonsInfo;
-        break;
-    }
+    wildMonInfo = NativeInfo(headerId, area, timeOfDay);
 
     if (wildMonInfo == NULL && !OW_TIME_OF_DAY_DISABLE_FALLBACK)
         return OW_TIME_OF_DAY_FALLBACK;
@@ -607,6 +705,9 @@ bool8 TryGenerateWildMon(const struct WildPokemonInfo *wildMonInfo, enum WildPok
     u8 wildMonIndex = 0;
     u8 level;
 
+    if (wildMonInfo == NULL || wildMonInfo->wildPokemon == NULL)
+        return FALSE;
+
     switch (area)
     {
     case WILD_AREA_LAND:
@@ -650,7 +751,7 @@ bool8 TryGenerateWildMon(const struct WildPokemonInfo *wildMonInfo, enum WildPok
         break;
     }
 
-    const struct WildPokemon *genesisMon = GenesisWild_TrySelect(area);
+    const struct WildPokemon *genesisMon = IsFaunaInfo(wildMonInfo) ? NULL : GenesisWild_TrySelect(area);
     enum Species species;
     if (genesisMon != NULL)
     {
@@ -755,13 +856,15 @@ bool8 StandardWildEncounter(u16 curMetatileBehavior, u16 prevMetatileBehavior)
 {
     u32 headerId;
     enum TimeOfDay timeOfDay;
+    const struct WildPokemonInfo *wildMonInfo;
     struct Roamer *roamer;
 
-    if (sWildEncountersDisabled == TRUE)
+    if (sWildEncountersDisabled == TRUE || !(G2Creator_GetFeatureFlags()&G2_CREATOR_ENCOUNTERS))
         return FALSE;
 
     headerId = GetCurrentMapWildMonHeaderId();
-    if (headerId == HEADER_NONE)
+    if (headerId == HEADER_NONE && GetWildMonInfoForArea(headerId, WILD_AREA_LAND) == NULL
+        && GetWildMonInfoForArea(headerId, WILD_AREA_WATER) == NULL)
     {
         if (gMapHeader.mapLayoutId == LAYOUT_BATTLE_FRONTIER_BATTLE_PIKE_ROOM_WILD_MONS)
         {
@@ -801,13 +904,13 @@ bool8 StandardWildEncounter(u16 curMetatileBehavior, u16 prevMetatileBehavior)
     {
         if (MetatileBehavior_IsLandWildEncounter(curMetatileBehavior) == TRUE)
         {
-            timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_LAND);
+            wildMonInfo = GetWildMonInfoForArea(headerId, WILD_AREA_LAND);
 
-            if (gWildMonHeaders[headerId].encounterTypes[timeOfDay].landMonsInfo == NULL)
+            if (wildMonInfo == NULL)
                 return FALSE;
             else if (prevMetatileBehavior != curMetatileBehavior && !AllowWildCheckOnNewMetatile())
                 return FALSE;
-            else if (WildEncounterCheck(gWildMonHeaders[headerId].encounterTypes[timeOfDay].landMonsInfo->encounterRate, FALSE) != TRUE)
+            else if (WildEncounterCheck(wildMonInfo->encounterRate, FALSE) != TRUE)
                 return FALSE;
 
             if (TryStartRoamerEncounter())
@@ -828,12 +931,12 @@ bool8 StandardWildEncounter(u16 curMetatileBehavior, u16 prevMetatileBehavior)
                 }
 
                 // try a regular wild land encounter
-                if (TryGenerateWildMon(gWildMonHeaders[headerId].encounterTypes[timeOfDay].landMonsInfo, WILD_AREA_LAND, WILD_CHECK_REPEL | WILD_CHECK_KEEN_EYE) == TRUE)
+                if (TryGenerateWildMon(wildMonInfo, WILD_AREA_LAND, WILD_CHECK_REPEL | WILD_CHECK_KEEN_EYE) == TRUE)
                 {
                     if (TryDoDoubleWildBattle())
                     {
                         struct Pokemon mon1 = gParties[B_TRAINER_OPPONENT_A][0];
-                        TryGenerateWildMon(gWildMonHeaders[headerId].encounterTypes[timeOfDay].landMonsInfo, WILD_AREA_LAND, WILD_CHECK_KEEN_EYE);
+                        TryGenerateWildMon(wildMonInfo, WILD_AREA_LAND, WILD_CHECK_KEEN_EYE);
                         gParties[B_TRAINER_OPPONENT_A][1] = mon1;
                         BattleSetup_StartDoubleWildBattle();
                     }
@@ -850,15 +953,15 @@ bool8 StandardWildEncounter(u16 curMetatileBehavior, u16 prevMetatileBehavior)
         else if (MetatileBehavior_IsWaterWildEncounter(curMetatileBehavior) == TRUE
                  || (TestPlayerAvatarFlags(PLAYER_AVATAR_FLAG_SURFING) && MetatileBehavior_IsBridgeOverWater(curMetatileBehavior) == TRUE))
         {
-            timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_WATER);
+            wildMonInfo = GetWildMonInfoForArea(headerId, WILD_AREA_WATER);
 
             if (AreLegendariesInSootopolisPreventingEncounters() == TRUE)
                 return FALSE;
-            else if (gWildMonHeaders[headerId].encounterTypes[timeOfDay].waterMonsInfo == NULL)
+            else if (wildMonInfo == NULL)
                 return FALSE;
             else if (prevMetatileBehavior != curMetatileBehavior && !AllowWildCheckOnNewMetatile())
                 return FALSE;
-            else if (WildEncounterCheck(gWildMonHeaders[headerId].encounterTypes[timeOfDay].waterMonsInfo->encounterRate, FALSE) != TRUE)
+            else if (WildEncounterCheck(wildMonInfo->encounterRate, FALSE) != TRUE)
                 return FALSE;
 
             if (TryStartRoamerEncounter())
@@ -872,13 +975,13 @@ bool8 StandardWildEncounter(u16 curMetatileBehavior, u16 prevMetatileBehavior)
             }
             else // try a regular surfing encounter
             {
-                if (TryGenerateWildMon(gWildMonHeaders[headerId].encounterTypes[timeOfDay].waterMonsInfo, WILD_AREA_WATER, WILD_CHECK_REPEL | WILD_CHECK_KEEN_EYE) == TRUE)
+                if (TryGenerateWildMon(wildMonInfo, WILD_AREA_WATER, WILD_CHECK_REPEL | WILD_CHECK_KEEN_EYE) == TRUE)
                 {
                     gIsSurfingEncounter = TRUE;
                     if (TryDoDoubleWildBattle())
                     {
                         struct Pokemon mon1 = gParties[B_TRAINER_OPPONENT_A][0];
-                        TryGenerateWildMon(gWildMonHeaders[headerId].encounterTypes[timeOfDay].waterMonsInfo, WILD_AREA_WATER, WILD_CHECK_KEEN_EYE);
+                        TryGenerateWildMon(wildMonInfo, WILD_AREA_WATER, WILD_CHECK_KEEN_EYE);
                         gParties[B_TRAINER_OPPONENT_A][1] = mon1;
                         BattleSetup_StartDoubleWildBattle();
                     }
@@ -900,13 +1003,11 @@ bool8 StandardWildEncounter(u16 curMetatileBehavior, u16 prevMetatileBehavior)
 void RockSmashWildEncounter(void)
 {
     u32 headerId = GetCurrentMapWildMonHeaderId();
-    enum TimeOfDay timeOfDay;
 
-    if (headerId != HEADER_NONE)
+    if (GetWildMonInfoForArea(headerId, WILD_AREA_ROCKS) != NULL)
     {
-        timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_ROCKS);
 
-        const struct WildPokemonInfo *wildPokemonInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].rockSmashMonsInfo;
+        const struct WildPokemonInfo *wildPokemonInfo = GetWildMonInfoForArea(headerId, WILD_AREA_ROCKS);
 
         if (wildPokemonInfo == NULL)
         {
@@ -944,10 +1045,13 @@ bool8 SweetScentWildEncounter(void)
     s16 x, y;
     u32 headerId;
     enum TimeOfDay timeOfDay;
+    const struct WildPokemonInfo *wildMonInfo;
 
+    if (!(G2Creator_GetFeatureFlags()&G2_CREATOR_ENCOUNTERS)) return FALSE;
     PlayerGetDestCoords(&x, &y);
     headerId = GetCurrentMapWildMonHeaderId();
-    if (headerId == HEADER_NONE)
+    if (headerId == HEADER_NONE && GetWildMonInfoForArea(headerId, WILD_AREA_LAND) == NULL
+        && GetWildMonInfoForArea(headerId, WILD_AREA_WATER) == NULL)
     {
         if (gMapHeader.mapLayoutId == LAYOUT_BATTLE_FRONTIER_BATTLE_PIKE_ROOM_WILD_MONS)
         {
@@ -978,9 +1082,9 @@ bool8 SweetScentWildEncounter(void)
     {
         if (MetatileBehavior_IsLandWildEncounter(MapGridGetMetatileBehaviorAt(x, y)) == TRUE)
         {
-            timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_LAND);
+            wildMonInfo = GetWildMonInfoForArea(headerId, WILD_AREA_LAND);
 
-            if (gWildMonHeaders[headerId].encounterTypes[timeOfDay].landMonsInfo == NULL)
+            if (wildMonInfo == NULL)
                 return FALSE;
 
             if (TryStartRoamerEncounter())
@@ -992,18 +1096,18 @@ bool8 SweetScentWildEncounter(void)
             if (DoMassOutbreakEncounterTest() == TRUE)
                 SetUpMassOutbreakEncounter(0);
             else
-                TryGenerateWildMon(gWildMonHeaders[headerId].encounterTypes[timeOfDay].landMonsInfo, WILD_AREA_LAND, 0);
+                TryGenerateWildMon(wildMonInfo, WILD_AREA_LAND, 0);
 
             BattleSetup_StartWildBattle();
             return TRUE;
         }
         else if (MetatileBehavior_IsWaterWildEncounter(MapGridGetMetatileBehaviorAt(x, y)) == TRUE)
         {
-            timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_WATER);
+            wildMonInfo = GetWildMonInfoForArea(headerId, WILD_AREA_WATER);
 
             if (AreLegendariesInSootopolisPreventingEncounters() == TRUE)
                 return FALSE;
-            if (gWildMonHeaders[headerId].encounterTypes[timeOfDay].waterMonsInfo == NULL)
+            if (wildMonInfo == NULL)
                 return FALSE;
 
             if (TryStartRoamerEncounter())
@@ -1012,7 +1116,7 @@ bool8 SweetScentWildEncounter(void)
                 return TRUE;
             }
 
-            TryGenerateWildMon(gWildMonHeaders[headerId].encounterTypes[timeOfDay].waterMonsInfo, WILD_AREA_WATER, 0);
+            TryGenerateWildMon(wildMonInfo, WILD_AREA_WATER, 0);
             BattleSetup_StartWildBattle();
             return TRUE;
         }
@@ -1023,13 +1127,9 @@ bool8 SweetScentWildEncounter(void)
 
 bool8 DoesCurrentMapHaveFishingMons(void)
 {
-    u32 headerId = GetCurrentMapWildMonHeaderId();
-    enum TimeOfDay timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_FISHING);
-
-    if (headerId != HEADER_NONE && gWildMonHeaders[headerId].encounterTypes[timeOfDay].fishingMonsInfo != NULL)
-        return TRUE;
-    else
-        return FALSE;
+    s16 x, y;
+    GetXYCoordsOneStepInFrontOfPlayer(&x, &y);
+    return GetWildMonInfoAt(GetCurrentMapWildMonHeaderId(), WILD_AREA_FISHING, x, y) != NULL;
 }
 
 void FishingWildEncounter(u8 rod)
@@ -1037,7 +1137,6 @@ void FishingWildEncounter(u8 rod)
     enum Species species;
     u32 headerId;
     s16 x, y;
-    enum TimeOfDay timeOfDay;
 
     gIsFishingEncounter = TRUE;
     GetXYCoordsOneStepInFrontOfPlayer(&x, &y);
@@ -1051,8 +1150,14 @@ void FishingWildEncounter(u8 rod)
     else
     {
         headerId = GetCurrentMapWildMonHeaderId();
-        timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_FISHING);
-        species = GenerateFishingWildMon(gWildMonHeaders[headerId].encounterTypes[timeOfDay].fishingMonsInfo, rod);
+
+        const struct WildPokemonInfo *info = GetWildMonInfoAt(headerId, WILD_AREA_FISHING, x, y);
+        if (info == NULL)
+        {
+            gIsFishingEncounter = FALSE;
+            return;
+        }
+        species = GenerateFishingWildMon(info, rod);
     }
 
     IncrementGameStat(GAME_STAT_FISHING_ENCOUNTERS);
@@ -1063,20 +1168,14 @@ void FishingWildEncounter(u8 rod)
 u16 GetLocalWildMon(bool8 *isWaterMon)
 {
     u32 headerId;
-    enum TimeOfDay timeOfDay;
     const struct WildPokemonInfo *landMonsInfo;
     const struct WildPokemonInfo *waterMonsInfo;
 
-    *isWaterMon = FALSE;
+    if (isWaterMon) *isWaterMon = FALSE;
     headerId = GetCurrentMapWildMonHeaderId();
-    if (headerId == HEADER_NONE)
-        return SPECIES_NONE;
+    landMonsInfo = GetWildMonInfoForArea(headerId, WILD_AREA_LAND);
 
-    timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_LAND);
-    landMonsInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].landMonsInfo;
-
-    timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_WATER);
-    waterMonsInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].waterMonsInfo;
+    waterMonsInfo = GetWildMonInfoForArea(headerId, WILD_AREA_WATER);
 
     // Neither
     if (landMonsInfo == NULL && waterMonsInfo == NULL)
@@ -1087,7 +1186,7 @@ u16 GetLocalWildMon(bool8 *isWaterMon)
     // Water Pokémon
     else if (landMonsInfo == NULL && waterMonsInfo != NULL)
     {
-        *isWaterMon = TRUE;
+        if (isWaterMon) *isWaterMon = TRUE;
         return waterMonsInfo->wildPokemon[ChooseWildMonIndex_Water()].species;
     }
     // Either land or water Pokémon
@@ -1097,26 +1196,15 @@ u16 GetLocalWildMon(bool8 *isWaterMon)
     }
     else
     {
-        *isWaterMon = TRUE;
+        if (isWaterMon) *isWaterMon = TRUE;
         return waterMonsInfo->wildPokemon[ChooseWildMonIndex_Water()].species;
     }
 }
 
 u16 GetLocalWaterMon(void)
 {
-    u32 headerId = GetCurrentMapWildMonHeaderId();
-    enum TimeOfDay timeOfDay;
-
-    if (headerId != HEADER_NONE)
-    {
-        timeOfDay = GetTimeOfDayForEncounters(headerId, WILD_AREA_WATER);
-
-        const struct WildPokemonInfo *waterMonsInfo = gWildMonHeaders[headerId].encounterTypes[timeOfDay].waterMonsInfo;
-
-        if (waterMonsInfo)
-            return waterMonsInfo->wildPokemon[ChooseWildMonIndex_Water()].species;
-    }
-    return SPECIES_NONE;
+    const struct WildPokemonInfo *info = GetWildMonInfoForArea(GetCurrentMapWildMonHeaderId(), WILD_AREA_WATER);
+    return info ? info->wildPokemon[ChooseWildMonIndex_Water()].species : SPECIES_NONE;
 }
 
 bool8 UpdateRepelCounter(void)
@@ -1443,5 +1531,14 @@ u8 GetWildEncounterSlotGroupTotal(enum WildPokemonArea area, u8 slot)
 
 bool32 MapHasNoEncounterData(void)
 {
-    return (GetCurrentMapWildMonHeaderId() == HEADER_NONE);
+    u16 headerId = GetCurrentMapWildMonHeaderId();
+    struct G2_Habitat habitat;
+    s16 x, y;
+    PlayerGetDestCoords(&x, &y);
+    /* Legacy maps can have only fishing/rocks/hidden data. Retain the original
+     * header-presence contract outside a generated habitat. */
+    if (!G2_GetHabitat(x - MAP_OFFSET, y - MAP_OFFSET, &habitat))
+        return headerId == HEADER_NONE;
+    return FaunaInfoAt(WILD_AREA_LAND, &habitat) == NULL
+        && FaunaInfoAt(WILD_AREA_WATER, &habitat) == NULL;
 }
