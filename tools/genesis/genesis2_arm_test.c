@@ -221,7 +221,15 @@ int main(int argc,char **argv)
             const struct G2_Module *module=&m->catalog->modules[place->module];
             if(module->kind!=G2_MODULE_TREE)continue;
             unsigned origin=place->origin,ox=origin%m->width,oy=origin/m->width;
-            /* One live delta must prevent the entire four-cell tree. */
+            /* Check every crown/body shape using the real guest drawing
+             * cache, then retire the whole six-cell tree with one delta. */
+            native_grid(m,s[14]);call(s[3]);++expectedHits;
+            for(unsigned y=0;y<module->height;++y)for(unsigned x=0;x<module->width;++x){
+                unsigned k=(oy+y)*m->width+ox+x;
+                arguments(ox+x+7,oy+y+7,expectedEntry.tiles[k]&G2_ID_MASK,0,0);call(s[21]);
+                int32_t visual=0;assert(core->readRegister(core,"r0",&visual));
+                assert((uint16_t)visual==expectedEntry.appearance[k]);
+            }
             native_grid(m,s[14]);core->busWrite16(core,live_cell(m,s[14],origin),0xFFFF);
             call(s[3]);++expectedHits;
             for(unsigned y=0;y<module->height;++y)for(unsigned x=0;x<module->width;++x){
@@ -276,7 +284,10 @@ int main(int argc,char **argv)
     assert(changed && read32(s[0]+16)==expectedHits);
     assert(solidReloads && doorReloads && decorationChecks);
     if(seed==12)assert(moduleTests);
-    if(seed==12)assert(blockedArrivals && waterArrivals);
+    assert(blockedArrivals);
+    /* A particular world need not contain every module kind. The default
+     * seed supplies the generated-water regression; seed 12 covers trees. */
+    if(seed==UINT32_C(0x12345678))assert(waterArrivals);
     printf("PASS reload fixtures: %u native solid returns, %u door returns, %u generated blocked and %u water fallbacks, %u intact decorations\n",
            solidReloads,doorReloads,blockedArrivals,waterArrivals,decorationChecks);
     fprintf(stderr,"ARM profile: %u ticks, maxTick %.3fms, maxApply %.3fms\n",ticks,maxTick*1000.0/16777216.0,maxApply*1000.0/16777216.0);

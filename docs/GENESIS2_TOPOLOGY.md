@@ -2,6 +2,8 @@
 
 Current integrated milestone: [GENESIS2_LIVING_WORLD.md](GENESIS2_LIVING_WORLD.md).
 The text below documents the earlier stage.
+Its old 2x2 tree recipe omitted the passable crown. The current catalog uses
+the complete 2x3 Rustboro source documented in GENESIS2_LIVING_WORLD.md.
 
 Esta etapa introduce geometría nueva dentro de un dominio terrestre revisado.
 La ROM materializa un plan espacial en C99 y coloca estructuras auténticas.

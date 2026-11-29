@@ -553,7 +553,6 @@ static void Render(void)
                 UnholyLocalize(COMPOUND_STRING("ENCHANTMENT"), COMPOUND_STRING("ENCANTAMIENTO")));
             UnholyUi_PrintOnFill(sSummary->window, FONT_SMALL_NARROW, 13, 58, 198, fill, Enchantment_GetName(rune));
             Paragraph(Enchantment_GetDescription(rune), 82, 3);
-            Print(13, 120, 198, UnholyLocalize(COMPOUND_STRING("ONE RUNE; ALWAYS PASSIVE"), COMPOUND_STRING("UNA RUNA; SIEMPRE PASIVA")));
             break;
         }
         }

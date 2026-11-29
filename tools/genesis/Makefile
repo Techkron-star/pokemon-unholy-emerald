@@ -62,6 +62,7 @@ genesis2-fauna-test: | build
 	./build/genesis2_fauna_test
 	cd ../.. && python3 tools/genesis/genesis2_fauna_adapter_test.py
 genesis2-geography-test: ../../include/genesis2/assets.generated.h | build
+	cd ../.. && python3 tools/genesis/genesis2_forest_test.py
 	$(CC) $(CFLAGS) -I../../include $(G2_SRCS) genesis2_geography_test.c -o build/genesis2_geography_test
 	./build/genesis2_geography_test 100
 

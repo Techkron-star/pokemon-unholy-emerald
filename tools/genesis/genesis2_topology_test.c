@@ -186,20 +186,22 @@ int main(void)
         }
         unsigned tree=0;
         while(fixture.catalog->modules[tree].kind!=G2_MODULE_TREE)++tree;
+        const struct G2_Module *replacement=&fixture.catalog->modules[tree];
         unsigned origin=256;
-        for(unsigned y=1;y<14 && origin==256;++y)for(unsigned x=1;x<14;++x){
+        for(unsigned y=1;y+replacement->height<16 && origin==256;++y)for(unsigned x=1;x+replacement->width<16;++x){
             int allowed=1,port=0;
-            for(unsigned dy=0;dy<2;++dy)for(unsigned dx=0;dx<2;++dx){
+            for(unsigned dy=0;dy<replacement->height;++dy)for(unsigned dx=0;dx<replacement->width;++dx){
                 unsigned k=(y+dy)*16+x+dx;
                 if(!soft(&fixture,k) || e.plan.owner[k])allowed=0;
-                if(e.plan.flags[k]&G2_PORT)port=1;
+                if(e.plan.parent[k]==k && (replacement->cells[dy*replacement->width+dx]&0xC00u))allowed=0;
+                if((e.plan.flags[k]&G2_PORT) && (replacement->cells[dy*replacement->width+dx]&0xC00u))port=1;
             }
             if(allowed && port){origin=y*16+x;break;}
         }
         assert(origin<256);p->origin=(uint16_t)origin;p->module=(uint16_t)tree;
-        for(unsigned y=0;y<2;++y)for(unsigned x=0;x<2;++x){
+        for(unsigned y=0;y<replacement->height;++y)for(unsigned x=0;x<replacement->width;++x){
             unsigned k=(origin/16+y)*16+origin%16+x;assert(!e.plan.owner[k]);
-            e.tiles[k]=fixture.catalog->modules[tree].cells[y*2+x];
+            e.tiles[k]=replacement->cells[y*replacement->width+x];
             e.plan.owner[k]=(uint16_t)(index+1);e.plan.flags[k]|=G2_MODULE;
         }
         finish(&w);assert(!w.failed && e.plan.removedModules>0 && !e.plan.fallback);

@@ -24,17 +24,33 @@ def forest_footprints(words,w,h):
     forest edge may share leaves across trees; the strip retains its native
     top, intermediate crown and bottom instead of leaving half a trunk.
     """
-    cells={k for k,v in enumerate(words) if v&1023 in TREES}
-    parent={k:k for k in cells}
+    # The passable crown row is still part of the tree graphic. Forest
+    # continuation and exterior pieces may pair across variants, e.g. D4/D7.
+    rows = (({0x1C6, 0x1CE}, {0x1C7, 0x1CF}),
+            ({0x1D4, 0x1D6}, {0x1D5, 0x1D7}),
+            ({0x1DC, 0x1DE}, {0x1DD, 0x1DF}),
+            ({0x1E4, 0x1E6}, {0x1E5, 0x1E7}))
+    roles = {mid: (row, side) for row, halves in enumerate(rows)
+             for side, ids in enumerate(halves) for mid in ids}
+    cells = {k for k, v in enumerate(words) if v & 1023 in roles or v & 1023 in TREES}
+    parent = {k: k for k in cells}
     def root(k):
-        while parent[k]!=k:parent[k]=parent[parent[k]];k=parent[k]
+        while parent[k] != k:
+            parent[k] = parent[parent[k]]
+            k = parent[k]
         return k
-    def join(a,b):
-        if b in parent:parent[root(a)]=root(b)
-    pairs={(0x1D4,0x1D5),(0x1D6,0x1D7),(0x1DC,0x1DD),(0x1DE,0x1DF),(0x1E4,0x1E5),(0x1E6,0x1E7)}
+    def join(a, b):
+        parent[root(a)] = root(b)
     for k in sorted(cells):
-        if k+w in cells:join(k,k+w)
-        if k%w+1<w and k+1 in cells and (words[k]&1023,words[k+1]&1023) in pairs:join(k,k+1)
+        role = roles.get(words[k] & 1023)
+        if role is None:
+            continue
+        below = roles.get(words[k+w] & 1023) if k+w < w*h else None
+        if k+w in cells and below is not None and role[1] == below[1]:
+            join(k, k+w)
+        right = roles.get(words[k+1] & 1023) if k%w+1 < w else None
+        if k+1 in cells and role[1] == 0 and right == (role[0], 1):
+            join(k, k+1)
     groups={}
     for k in cells:groups.setdefault(root(k),set()).add(k)
     return list(groups.values())
@@ -85,7 +101,10 @@ def extract_envelope(root,name,meta,layout,words):
                     regions[b]=component;q.append(b)
     # Immutable authored islands include physical area for actors, arrival,
     # triggers and scripted tile mutations, not only the trigger coordinate.
-    locked=set()
+    # Small forest bodies (016/017/0C6/0C7) are never editable. Preserve
+    # their passable 00E/00F crowns too, while retaining LAND metadata so
+    # approaches to them remain real movement ports rather than voids.
+    locked={k for k,v in enumerate(words) if v&1023 in (0x00E,0x00F)}
     def lock(x,y,rx,ry=None):
         ry=rx if ry is None else ry
         locked.update(b*w+a for b in range(max(0,y-ry),min(h,y+ry+1)) for a in range(max(0,x-rx),min(w,x+rx+1)))
@@ -151,6 +170,8 @@ def extract_envelope(root,name,meta,layout,words):
         regions=[0]*n
     if event_reasons:
         editable=bytearray(len(editable))
-    if not any(editable) and not event_reasons:return None
+    # Its sparse native trees all touch protected slope/HM art. Keep the
+    # reviewed Jagged Pass climate/fauna/appearance, with no physical edits.
+    if not any(editable) and not event_reasons and name!='JaggedPass':return None
     return dict(eventReasons=event_reasons,regions=regions,media=medium,elevations=elevations,editable=list(editable),
                 progression=progression(name),flags=(1 if city else 4 if deep else 8 if meta.get('map_type')=='MAP_TYPE_OCEAN_ROUTE' else 0))

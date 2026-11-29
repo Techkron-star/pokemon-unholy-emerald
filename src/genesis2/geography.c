@@ -80,18 +80,20 @@ uint16_t G2_VisualCell(const struct G2_Map *m, const struct G2_Entry *e, uint32_
     uint8_t biome;
     if (!g || !g->visual) return id;
     biome=G2_CellBiome(m,e,e->seed,k);
-    if (!(g->visual->styleMask & (1u<<biome))) return id;
     if (e->plan.owner && e->plan.owner[k])
     {
         const struct G2_Placement *p=&e->plan.placements[e->plan.owner[k]-1u];
         const struct G2_Module *module=&m->catalog->modules[p->module];
         if (module->kind==G2_MODULE_TREE)
         {
-            uint32_t part=(k/m->width-p->origin/m->width)*module->width+k%m->width-p->origin%m->width;
             biome=G2_CellBiome(m,e,e->seed,p->origin);
-            return g->visual->styles[biome].tree[part];
+            /* The crown is passable but belongs to the same complete tree.
+             * Remap all six shapes with its origin biome, including the tip. */
+            if (!(g->visual->styleMask & (1u<<biome))) return id;
+            return g->visual->remap ? g->visual->remap[(uint32_t)biome*512u+id] : id;
         }
     }
+    if (!(g->visual->styleMask & (1u<<biome))) return id;
     /* Only plain generated ground selects the biome floor. Native soil
      * edges (002), signs (003), flowers (004) and tree crowns (00E/00F)
      * need their complete original shape, even on protected event islands.

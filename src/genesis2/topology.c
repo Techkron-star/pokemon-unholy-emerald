@@ -90,9 +90,11 @@ static void Fallback(struct G2_Entry *e, struct G2_Work *s)
 
 static int ModuleValid(const struct G2_Module *m)
 {
+    static const uint16_t tree[] = {0x31CEu,0x31CFu,0x35D6u,0x35D7u,0x35E6u,0x35E7u};
     uint32_t i, n = (uint32_t)m->width * m->height;
     if (!m->width || !m->height || n < 4 || n > G2_MODULE_MAX_CELLS
         || m->kind < G2_MODULE_TREE || m->kind > G2_MODULE_ISLAND) return 0;
+    if (m->kind == G2_MODULE_TREE && (m->width != 2u || m->height != 3u)) return 0;
     for (i = 0; i < n; ++i)
     {
         uint16_t v = m->cells[i];
@@ -100,10 +102,26 @@ static int ModuleValid(const struct G2_Module *m)
         if ((m->kind == G2_MODULE_TREE || m->kind == G2_MODULE_CLEARING) && (v & 0xF000u) != 0x3000u) return 0;
         if ((m->kind == G2_MODULE_POND || m->kind == G2_MODULE_ISLAND)
             && ((v & G2_COLLISION_MASK) || ((v>>12)!=1u && (v>>12)!=3u))) return 0;
-        if (m->kind == G2_MODULE_TREE && (v & G2_COLLISION_MASK) != 0x0400u) return 0;
+        if (m->kind == G2_MODULE_TREE && v != tree[i]) return 0;
         if (m->kind == G2_MODULE_CLEARING && (v & (G2_ID_MASK | G2_COLLISION_MASK)) != G2_GRASS) return 0;
     }
     return 1;
+}
+
+static int NativeTree(uint16_t value)
+{
+    switch (value & G2_ID_MASK)
+    {
+    case 0xEu: case 0xFu: case 0x16u: case 0x17u:
+    case 0x1Du: case 0x1Eu: case 0x1Fu: case 0x25u: case 0x2Eu: case 0x2Fu:
+    case 0xC6u: case 0xC7u: case 0xCEu:
+    case 0x1C6u: case 0x1C7u: case 0x1CEu: case 0x1CFu:
+    case 0x1D4u: case 0x1D5u: case 0x1D6u: case 0x1D7u:
+    case 0x1DCu: case 0x1DDu: case 0x1DEu: case 0x1DFu:
+    case 0x1E3u: case 0x1E4u: case 0x1E5u: case 0x1E6u: case 0x1E7u:
+        return 1;
+    default: return 0;
+    }
 }
 
 static int CanPlace(const struct G2_Map *m, const struct G2_Entry *e,
@@ -126,7 +144,8 @@ static int CanPlace(const struct G2_Map *m, const struct G2_Entry *e,
             if (!(e->plan.flags[k] & G2_SOFT) || e->plan.owner[k] || k == e->encounterAnchor
                 || !G2_SameDomain(m,origin,k)) return 0;
             if (m->geography && m->geography->media[k] != (module->kind==G2_MODULE_ISLAND ? G2_MEDIUM_SEA : G2_MEDIUM_LAND)) return 0;
-            if (m->geography && module->kind==G2_MODULE_POND && m->geography->elevations[k]!=3u) return 0;
+            if (m->geography && (module->kind==G2_MODULE_POND || module->kind==G2_MODULE_TREE)
+                && m->geography->elevations[k]!=3u) return 0;
             /* This catalog has a grass base. A dry/sandy biome needs its own
              * reviewed art, not a green-backed tree stamped onto sand. */
             if (module->kind!=G2_MODULE_ISLAND && (m->geography ? !G2_GroundValue(m,k,e->tiles[k])
@@ -134,11 +153,14 @@ static int CanPlace(const struct G2_Map *m, const struct G2_Entry *e,
             if (module->kind != G2_MODULE_CLEARING
                 && (e->plan.flags[k] & (G2_PORT | G2_CORRIDOR))) return 0;
         }
-    /* Separate generated footprints by one metatile. Native complete forest
-     * art outside the editable footprint is never erased or reconstructed. */
+    /* Include retained native crowns in the clearance, not just other new
+     * modules: their visible leaves can extend above a colliding trunk. */
     for (dy = y ? y - 1u : 0; dy <= y + module->height && dy < m->height; ++dy)
         for (dx = x ? x - 1u : 0; dx <= x + module->width && dx < m->width; ++dx)
-            if (e->plan.owner[dy * m->width + dx]) return 0;
+        {
+            uint32_t k = dy * m->width + dx;
+            if (e->plan.owner[k] || NativeTree(e->tiles[k])) return 0;
+        }
     return 1;
 }
 

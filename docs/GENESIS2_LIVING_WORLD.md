@@ -6,10 +6,13 @@ art is not included. The previous NebulaGBA GBAX core remains compatible.
 The reload/tone fixes keep the same generator identity: an existing 2.2 seed
 remains valid. Updating the ROM invalidates the exact-ROM prepared cache and
 may rebuild it once when continuing; it does not choose a new world seed.
+The corrected editable masks and tree recipe can change local composition
+for that seed between builds. A pre-update SavedMapView has no old-plan
+fingerprint; its current viewport may retain old art until leaving that zone.
 
 ## Implemented scope
 
-72 eligible native zones, 185486 cells. 45 zones have reviewed natural movement
+72 eligible native zones, 185486 cells. 44 zones have reviewed natural movement
 envelopes; cities retain geometry/buildings and receive equivalent terrain
 appearances. Original map dimensions, connections, protected event islands,
 HM boundaries and unreviewed caves remain authored. This does **not** generate
@@ -27,6 +30,22 @@ ports and branches. An independent verifier checks actual Walk/Surf behavior;
 protected cells and native movement interfaces remain intact. Original forest
 strips clipped by an event island are retained completely. Native cliff and
 coast geometry is still largely preserved.
+
+Native forest footprints include their passable crown row and mixed native
+left/right variants (for example D4/D7). Vertical joins follow the same side;
+neighboring trees remain separate strips, rather than freezing an entire
+connected forest. A strip crossing protection is preserved as a whole. Jagged
+Pass retains climate/fauna/appearance with an entirely protected physical map.
+Small-forest 00E/00F crowns are retained with their already protected bodies;
+their LAND metadata still supplies native movement ports.
+
+The standalone tree now has six cells (2x3), including the missing 1CE/1CF tip.
+Its reviewed source is RustboroCity (26,26): 31CE,31CF / 05D6,05D7 / 05E6,05E7.
+Module catalog format 2 explicitly normalizes only body elevation to 3;
+graphics, behavior and collision are unchanged. The crown stays passable and
+the lower four cells stay solid. All six pieces use the origin's biome remap,
+without indexing the old four-body-piece style array. A one-cell clearance
+also rejects retained native forest art, preventing overlapping crowns.
 
 A drawing-only bank allows up to 2048 appearance metatiles while all physical
 map cells keep native IDs/behaviors. Original graphics and occupied palettes
@@ -108,9 +127,9 @@ codec tests restore 8 worlds and reject truncated, mismatched or invalid metadat
 
 The real ARM harness checks both seeds, cache publication, deltas, landing,
 saved views, drawing/habitat identity, actual SDK/DMA persistence, foreign
-SAVX ownership and unmarked fallback. Measured region publication maxima:
-2.462 ms and 1.873 ms. Preparation slices: 8.866 ms and 9.539 ms. Warm reconstruction:
-about 162 ms of emulated CPU and **zero generation ticks** (memory-backed VFiles;
+SAVX ownership and unmarked fallback. Measured region publication maxima after the canopy fix:
+below 1.1 ms in both fixtures. Preparation slices stay below 10 ms. Warm reconstruction:
+about 161 ms of emulated CPU and **zero generation ticks** (memory-backed VFiles;
 physical Android disk/touch/audio testing remains pending).
 
 Reload regressions execute the real ARM loader/publication/drawing routines:
@@ -122,7 +141,12 @@ and biome on the host, with additional drawing checks on the guest. These
 fixtures synthesize map entry; they do not replace an interactive playthrough
 of every building, script or saved-game combination.
 
-Cold preparation remains expensive: roughly 38-40k cooperative calls in these
+Tree regressions cover the interior half-tree and crown seams in Route101,
+seed 12, separate neighboring strips, all six tree pieces across biome edges,
+and independently checked native forest envelope/clearance across 100 worlds.
+The older 2x2 recipe was incomplete; its historical preview is superseded.
+
+Cold preparation remains expensive: roughly 37-38k cooperative calls in these
 fixtures. It needs further acceleration; this is not an instant world creator.
 The next geometry work must replace authored inter-map topology, coastlines
 and cave networks while retaining only reviewed story/progression anchors.
@@ -134,6 +158,7 @@ make -C tools/genesis genesis2-test genesis2-asan genesis2-topology-test genesis
 make -C tools/genesis genesis2-climate-test genesis2-fauna-test genesis2-geography-test genesis2-cache-test
 python3 tools/genesis/genesis2_creator_test.py --sanitize
 python3 tools/genesis/genesis2_visuals_test.py
+python3 tools/genesis/genesis2_forest_test.py
 make GBAX=1 -j4 all
 python3 tools/genesis/genesis2_arm_test.py --core ../mgba/build-libretro/mgba_libretro.so
 python3 tools/genesis/genesis2_boot_test.py --core ../mgba/build-libretro/mgba_libretro.so

@@ -74,6 +74,53 @@ static int Navigable(const struct G2_Map *m,const uint16_t *tiles,unsigned k)
 static int Editable(const struct G2_Map *m,unsigned k)
 { return (m->editable[k/8u]&(1u<<(k%8u)))!=0; }
 
+/* Reviewed native left/right roles, including passable tips and mixed pairs.
+ * Check the baked envelope independently of Python's union-find groups. */
+static unsigned ForestRole(uint16_t value)
+{
+    switch(value&G2_ID_MASK){
+    case 0x1C6u: case 0x1CEu:return 2;
+    case 0x1C7u: case 0x1CFu:return 3;
+    case 0x1D4u: case 0x1D6u:return 4;
+    case 0x1D5u: case 0x1D7u:return 5;
+    case 0x1DCu: case 0x1DEu:return 6;
+    case 0x1DDu: case 0x1DFu:return 7;
+    case 0x1E4u: case 0x1E6u:return 8;
+    case 0x1E5u: case 0x1E7u:return 9;
+    default:return 0;
+    }
+}
+
+static void VerifyTreeBiome(void)
+{
+    unsigned checked=0;
+    for(unsigned i=0;i<sizeof(sG2Maps)/sizeof(sG2Maps[0]);++i){
+        const struct G2_Map *source=&sG2Maps[i];
+        if(!source->catalog)continue;
+        for(unsigned j=0;j<source->catalog->count;++j){
+            const struct G2_Module *tree=&source->catalog->modules[j];
+            if(tree->kind!=G2_MODULE_TREE)continue;
+            struct G2_Map m=*source;
+            struct G2_Entry e={0};
+            struct G2_Placement placement={0,(uint16_t)j};
+            uint16_t cells[6],owners[6]={1,1,1,1,1,1};
+            uint8_t biomes[6];
+            m.width=2;m.height=3;
+            CHECK(tree->width==2 && tree->height==3);
+            memcpy(cells,tree->cells,sizeof(cells));
+            e.tiles=cells;e.biomes=biomes;e.plan.owner=owners;e.plan.placements=&placement;
+            for(unsigned biome=0;biome<G2_BIOME_COUNT;++biome){
+                memset(biomes,(int)((biome+1u)%G2_BIOME_COUNT),sizeof(biomes));
+                biomes[0]=(uint8_t)biome;
+                for(unsigned k=0;k<6;++k)
+                    CHECK(G2_VisualCell(&m,&e,k)==m.geography->visual->remap[biome*512u+(cells[k]&G2_ID_MASK)]);
+            }
+            ++checked;
+        }
+    }
+    CHECK(checked>1u);
+}
+
 static unsigned GeometryHash(const struct G2_Map *m,const struct G2_Entry *e)
 {
     unsigned hash=2166136261u,n=(unsigned)m->width*m->height;
@@ -98,6 +145,18 @@ static struct Counts Verify(const struct G2_Map *m,const struct G2_Entry *e)
         uint16_t old=m->native[k],now=e->tiles[k];
         unsigned owner=e->plan.owner?e->plan.owner[k]:0;
         sCell=k;
+        if((old&G2_ID_MASK)==0xEu || (old&G2_ID_MASK)==0xFu)CHECK(!Editable(m,k));
+        unsigned role=ForestRole(old);
+        if(role){
+            if(k%m->width+1u<m->width && !(role&1u)
+                && ForestRole(m->native[k+1u])==role+1u)
+                CHECK(Editable(m,k)==Editable(m,k+1u));
+            if(k+m->width<n){
+                unsigned below=ForestRole(m->native[k+m->width]);
+                if(below && (below&1u)==(role&1u))
+                    CHECK(Editable(m,k)==Editable(m,k+m->width));
+            }
+        }
         if(!Editable(m,k))CHECK(old==now);
         if((g->flags&G2_GEO_CITY)!=0){
             CHECK(!g->regions[k]);
@@ -197,6 +256,13 @@ static struct Counts Verify(const struct G2_Map *m,const struct G2_Entry *e)
         CHECK(ownerCounts[i]==(unsigned)module->width*module->height);
         CHECK(p->origin%m->width+module->width<=m->width);
         CHECK(p->origin/m->width+module->height<=m->height);
+        unsigned ox=p->origin%m->width,oy=p->origin/m->width;
+        for(unsigned y=oy?oy-1u:0;y<=oy+module->height && y<m->height;++y)
+            for(unsigned x=ox?ox-1u:0;x<=ox+module->width && x<m->width;++x){
+                unsigned k=y*m->width+x;
+                if(x>=ox && x<ox+module->width && y>=oy && y<oy+module->height)continue;
+                CHECK(!e->plan.owner[k] && !ForestRole(e->tiles[k]));
+            }
         for(unsigned y=0;y<module->height;++y)for(unsigned x=0;x<module->width;++x){
             unsigned k=(p->origin/m->width+y)*m->width+p->origin%m->width+x;
             sCell=k;
@@ -204,7 +270,10 @@ static struct Counts Verify(const struct G2_Map *m,const struct G2_Entry *e)
             CHECK(g->regions[k]==g->regions[p->origin]);
             CHECK(g->media[k]==(module->kind==G2_MODULE_ISLAND?G2_MEDIUM_SEA:G2_MEDIUM_LAND));
             CHECK(e->plan.owner[k]==i+1u);
-            if(module->kind==G2_MODULE_TREE)CHECK(!Passable(e->tiles[k]));
+            if(module->kind==G2_MODULE_TREE){
+                CHECK(Passable(e->tiles[k])==(y==0));
+                CHECK((e->tiles[k]>>12)==g->elevations[k]);
+            }
             if(module->kind==G2_MODULE_POND && !Water(e->tiles[k]))
                 CHECK((e->tiles[k]>>12)==g->elevations[k]);
         }
@@ -218,6 +287,7 @@ static struct Counts Verify(const struct G2_Map *m,const struct G2_Entry *e)
 int main(int argc,char **argv)
 {
     VerifyNativeDecorations();
+    VerifyTreeBiome();
     FILE *attributes=fopen("data/tilesets/primary/general/metatile_attributes.bin","rb");
     if(!attributes)attributes=fopen("../../data/tilesets/primary/general/metatile_attributes.bin","rb");
     CHECK(attributes && fread(sNativeAttributes,sizeof(*sNativeAttributes),512u,attributes)==512u);
