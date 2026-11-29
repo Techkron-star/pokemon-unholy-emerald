@@ -92,9 +92,11 @@ uint16_t G2_VisualCell(const struct G2_Map *m, const struct G2_Entry *e, uint32_
             return g->visual->styles[biome].tree[part];
         }
     }
-    /* Protected trigger/actor tiles retain their exact engine value. Only
-     * the drawing layer substitutes equivalent natural floor graphics. */
-    if (id==G2_GRASS || id==G2_SAND || id==2u || id==3u || id==4u || id==0xEu || id==0xFu)
+    /* Only plain generated ground selects the biome floor. Native soil
+     * edges (002), signs (003), flowers (004) and tree crowns (00E/00F)
+     * need their complete original shape, even on protected event islands.
+     * The per-metatile remap below can recolor natural art without erasing it. */
+    if (id==G2_GRASS || id==G2_SAND)
         return g->visual->styles[biome].floor;
     if (id==G2_TALL) return g->visual->styles[biome].tall;
     if (id<512u && g->visual->remap) return g->visual->remap[(uint32_t)biome*512u+id];

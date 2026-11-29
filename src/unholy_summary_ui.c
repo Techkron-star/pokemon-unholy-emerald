@@ -1,4 +1,5 @@
 #include "global.h"
+#include "unholy_enchantments.h"
 #include "mutation_icons.h"
 #include "unholy_summary_ui.h"
 #include "unholy_mon_summary.h"
@@ -46,9 +47,9 @@
 #include "constants/rgb.h"
 #include "constants/party_menu.h"
 
-enum { PAGE_INFO, PAGE_STATS, PAGE_MOVES, PAGE_GEAR, PAGE_COUNT };
+enum { PAGE_INFO, PAGE_STATS, PAGE_MOVES, PAGE_GEAR, PAGE_RUNE, PAGE_COUNT };
 enum { QOL_NONE, QOL_MENU, QOL_EVOLUTIONS, QOL_REVIEW, QOL_CONFIRM, QOL_EQUIPMENT, QOL_EQUIPMENT_CONFIRM };
-enum { TOOL_EVOLUTION, TOOL_MOVES, TOOL_ITEM, TOOL_GEAR, TOOL_SIMULATOR, TOOL_RENAME, TOOL_RETURN, TOOL_COUNT };
+enum { TOOL_EVOLUTION, TOOL_MOVES, TOOL_ITEM, TOOL_GEAR, TOOL_ENCHANTMENT, TOOL_SIMULATOR, TOOL_RENAME, TOOL_RETURN, TOOL_COUNT };
 #define EVO_VISIBLE 5
 #define EVO_DEPTH 8
 
@@ -79,7 +80,7 @@ static EWRAM_DATA struct NativeSummary
     struct UnholyEquipmentPlan equipmentPlan;
     u16 equipmentCursor;
     u16 equipmentCount, equipmentItems[ITEMS_COUNT];
-    bool8 equipmentGear;
+    u8 equipmentSlot;
     const u8 *notice;
     u8 rename[POKEMON_NAME_LENGTH + 1];
     void (*previousEvoCallback)(void);
@@ -93,7 +94,7 @@ static const struct WindowTemplate sWindows[] =
 };
 static const u8 *const sTabs[] =
 {
-    COMPOUND_STRING("INFO"), COMPOUND_STRING("STATS"), COMPOUND_STRING("MOVES"), COMPOUND_STRING("ARTEF."),
+    COMPOUND_STRING("INFO"), COMPOUND_STRING("STATS"), COMPOUND_STRING("MOVES"), COMPOUND_STRING("ARTEF."), COMPOUND_STRING("RUNA"),
 };
 static const u8 *const sStats[NUM_STATS] =
 {
@@ -526,9 +527,9 @@ static void Render(void)
     Print(178, 4, 38, text);
     for (u8 tab = 0; tab < PAGE_COUNT; tab++)
     {
-        u8 x = 6 + tab * 54;
-        UnholyUi_Card(sSummary->window, x, 23, 51, 15, tab == sSummary->page);
-        UnholyUi_PrintOnFill(sSummary->window, FONT_SMALL_NARROW, x + 6, 25, 43,
+        u8 x = 6 + tab * 43;
+        UnholyUi_Card(sSummary->window, x, 23, 40, 15, tab == sSummary->page);
+        UnholyUi_PrintOnFill(sSummary->window, FONT_SMALL_NARROW, x + 3, 25, 35,
             UnholyUi_CardFill(tab == sSummary->page), sTabs[tab]);
     }
     if (sSummary->page != PAGE_INFO || sSummary->showDetails)
@@ -543,9 +544,22 @@ static void Render(void)
         case PAGE_STATS: Stats(); break;
         case PAGE_MOVES: if (sSummary->showDetails) MoveDetails(); else Moves(); break;
         case PAGE_GEAR: Gear(); break;
+        case PAGE_RUNE:
+        {
+            enum Enchantment rune = Enchantment_GetEquipped(&sSummary->mon);
+            UnholyUi_Card(sSummary->window, 7, 43, 210, 31, FALSE);
+            u8 fill = UnholyUi_CardFill(FALSE);
+            UnholyUi_PrintOnFill(sSummary->window, FONT_SMALL_NARROW, 13, 44, 198, fill,
+                UnholyLocalize(COMPOUND_STRING("ENCHANTMENT"), COMPOUND_STRING("ENCANTAMIENTO")));
+            UnholyUi_PrintOnFill(sSummary->window, FONT_SMALL_NARROW, 13, 58, 198, fill, Enchantment_GetName(rune));
+            Paragraph(Enchantment_GetDescription(rune), 82, 3);
+            Print(13, 120, 198, UnholyLocalize(COMPOUND_STRING("ONE RUNE; ALWAYS PASSIVE"), COMPOUND_STRING("UNA RUNA; SIEMPRE PASIVA")));
+            break;
+        }
         }
     }
-    const u8 *help = sSummary->page == PAGE_STATS ? COMPOUND_STRING("<>:TAB L/R:IV/EV START:TOOLS B:BACK")
+    const u8 *help = sSummary->page == PAGE_RUNE ? COMPOUND_STRING("<>:TAB START:TOOLS B:BACK")
+                   : sSummary->page == PAGE_STATS ? COMPOUND_STRING("<>:TAB L/R:IV/EV START:TOOLS B:BACK")
                    : sSummary->page == PAGE_GEAR && sSummary->detail == 1 ? COMPOUND_STRING("L/R:VISTA A:SIG B:ATRAS")
                    : sSummary->page == PAGE_GEAR ? COMPOUND_STRING("L/R:VISTA START:TOOLS B:ATRAS")
                    : sSummary->showDetails ? COMPOUND_STRING("A/B:BACK  START:TOOLS")
@@ -723,6 +737,8 @@ static const u8 *EquipmentResult(u8 result)
     case UNHOLY_EQUIP_MISSING: return COMPOUND_STRING("ITEM NO LONGER IN YOUR BAG");
     case UNHOLY_EQUIP_BAG_FULL: return COMPOUND_STRING("BAG FULL");
     case UNHOLY_EQUIP_MAIL: return COMPOUND_STRING("REMOVE MAIL FIRST");
+    case UNHOLY_EQUIP_STORAGE: return COMPOUND_STRING("NO SPACE FOR ANOTHER ENCHANTMENT");
+    case UNHOLY_EQUIP_AMBIGUOUS: return COMPOUND_STRING("IDENTICAL POKéMON FOUND");
     default: return COMPOUND_STRING("COULD NOT CHANGE EQUIPMENT");
     }
 }
@@ -730,10 +746,12 @@ static const u8 *EquipmentResult(u8 result)
 static void DrawEquipment(void)
 {
     u8 text[128];
-    bool8 gear = sSummary->equipmentGear;
-    u16 current = gear ? Gear_ToItem(Gear_GetEquipped(&sSummary->mon)) : GetMonData(&sSummary->mon, MON_DATA_HELD_ITEM);
+    u8 slot = sSummary->equipmentSlot;
+    u16 current = UnholyEquipment_GetItem(&sSummary->mon, slot);
     u16 next = sSummary->equipmentItems[sSummary->equipmentCursor];
-    UnholyUi_Frame(sSummary->window, gear
+    UnholyUi_Frame(sSummary->window, slot == UNHOLY_SLOT_ENCHANTMENT
+        ? UnholyLocalize(COMPOUND_STRING("ENCHANTMENT"), COMPOUND_STRING("ENCANTAMIENTO"))
+        : slot == UNHOLY_SLOT_GEAR
         ? UnholyLocalize(COMPOUND_STRING("ARTIFACT"), COMPOUND_STRING("ARTEFACTO"))
         : UnholyLocalize(COMPOUND_STRING("HELD ITEM"), COMPOUND_STRING("OBJETO")));
     if (sSummary->qol == QOL_EQUIPMENT)
@@ -802,13 +820,13 @@ static bool32 EquipmentInput(void)
         {
             result = UnholyEquipment_Apply(&sSummary->equipmentPlan);
             ReadMon();
-            sSummary->equipmentCount = UnholyEquipment_List(sSummary->equipmentGear, sSummary->equipmentItems, ARRAY_COUNT(sSummary->equipmentItems));
+            sSummary->equipmentCount = UnholyEquipment_List(sSummary->equipmentSlot, sSummary->equipmentItems, ARRAY_COUNT(sSummary->equipmentItems));
             sSummary->equipmentCursor = 0;
             sSummary->qol = QOL_EQUIPMENT;
         }
         else
         {
-            result = UnholyEquipment_Prepare(sSummary->index, sSummary->equipmentGear,
+            result = UnholyEquipment_Prepare(sSummary->index, sSummary->equipmentSlot,
                 sSummary->equipmentItems[sSummary->equipmentCursor], &sSummary->equipmentPlan);
             if (result == UNHOLY_EQUIP_OK) sSummary->qol = QOL_EQUIPMENT_CONFIRM;
         }
@@ -832,7 +850,7 @@ static void DrawQol(void)
     UnholyUi_Frame(sSummary->window, sSummary->qol == QOL_MENU ? COMPOUND_STRING("TRAINER TOOLS") : COMPOUND_STRING("EVOLUTION PATHS"));
     if (sSummary->qol == QOL_MENU)
     {
-        static const u8 *const names[] = {COMPOUND_STRING("EVOLUTION PATHS"), COMPOUND_STRING("MOVE MANAGER"), COMPOUND_STRING("HELD ITEM"), COMPOUND_STRING("ARTEFACTO"), COMPOUND_STRING("IV / EV SIMULATOR"), COMPOUND_STRING("CHANGE NICKNAME"), COMPOUND_STRING("RETURN TO SUMMARY")};
+        static const u8 *const names[] = {COMPOUND_STRING("EVOLUTION PATHS"), COMPOUND_STRING("MOVE MANAGER"), COMPOUND_STRING("HELD ITEM"), COMPOUND_STRING("ARTEFACTO"), COMPOUND_STRING("ENCANTAMIENTO"), COMPOUND_STRING("IV / EV SIMULATOR"), COMPOUND_STRING("CHANGE NICKNAME"), COMPOUND_STRING("RETURN TO SUMMARY")};
         u8 *position = ConvertUIntToDecimalStringN(text, sSummary->tool + 1, STR_CONV_MODE_LEFT_ALIGN, 1);
         position = StringAppend(position, COMPOUND_STRING("/"));
         ConvertUIntToDecimalStringN(position, TOOL_COUNT, STR_CONV_MODE_LEFT_ALIGN, 1);
@@ -993,14 +1011,15 @@ static bool32 QolInput(u8 taskId)
                 UnholyMoveUi_Open(mon, EditableParty() ? sSummary->index : PARTY_SIZE, ReturnFromQol);
                 return TRUE;
             }
-            else if (sSummary->tool == TOOL_ITEM || sSummary->tool == TOOL_GEAR)
+            else if (sSummary->tool == TOOL_ITEM || sSummary->tool == TOOL_GEAR || sSummary->tool == TOOL_ENCHANTMENT)
             {
                 if (!EditableParty()) sSummary->notice = COMPOUND_STRING("MOVE TO YOUR PARTY TO CHANGE EQUIPMENT");
                 else
                 {
-                    sSummary->equipmentGear = sSummary->tool == TOOL_GEAR;
+                    sSummary->equipmentSlot = sSummary->tool == TOOL_ENCHANTMENT ? UNHOLY_SLOT_ENCHANTMENT
+                        : sSummary->tool == TOOL_GEAR ? UNHOLY_SLOT_GEAR : UNHOLY_SLOT_ITEM;
                     sSummary->equipmentCursor = 0;
-                    sSummary->equipmentCount = UnholyEquipment_List(sSummary->equipmentGear, sSummary->equipmentItems, ARRAY_COUNT(sSummary->equipmentItems));
+                    sSummary->equipmentCount = UnholyEquipment_List(sSummary->equipmentSlot, sSummary->equipmentItems, ARRAY_COUNT(sSummary->equipmentItems));
                     sSummary->qol = QOL_EQUIPMENT;
                 }
             }

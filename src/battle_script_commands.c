@@ -1,4 +1,5 @@
 #include "global.h"
+#include "unholy_enchantments.h"
 #include "unholy_cofradia.h"
 #include "battle_unholy_abilities.h"
 #include "battle.h"
@@ -1038,6 +1039,7 @@ static void Cmd_printattackstring(void)
     if (gBattleControllerExecFlags)
         return;
 
+    Enchantment_OnMoveUsed(gBattlerAttacker, gCurrentMove);
     PrepareStringBattle(STRINGID_USEDMOVE, gBattlerAttacker);
     gBattleCommunication[MSG_DISPLAY] = MSG_DISPLAY_CONTINUE;
     if (gBattleMoveEffects[GetMoveEffect(gCurrentMove)].twoTurnEffect
@@ -2191,6 +2193,7 @@ static void Cmd_getexp(void)
     switch (gBattleScripting.getexpState)
     {
     case 0: // check if should receive exp at all
+        Enchantment_OnOpponentFainted(gBattlerFainted);
         if (IsOnPlayerSide(gBattlerFainted)
             || IsAiVsAiBattle()
             || !BattleTypeAllowsExp())
@@ -2357,6 +2360,8 @@ static void Cmd_getexp(void)
                     ApplyExperienceMultipliers(&gBattleStruct->battlerExpReward, *expMonId, gBattlerFainted);
                     if (overloaded)
                         gBattleStruct->battlerExpReward += gBattleStruct->battlerExpReward * OVERLOADED_EXP_BONUS_PERCENT / 100;
+
+                    gBattleStruct->battlerExpReward = Enchantment_AdjustExp(mon, gBattleStruct->battlerExpReward, gBattleMons[gBattlerFainted].level);
 
                     if (B_EXP_CAP_TYPE == EXP_CAP_HARD && gBattleStruct->battlerExpReward != 0)
                     {
@@ -4122,6 +4127,7 @@ static void Cmd_getmoneyreward(void)
         money = GetTrainerMoneyToGive(TRAINER_BATTLE_PARAM.opponentA);
         if (gBattleTypeFlags & BATTLE_TYPE_TWO_OPPONENTS)
             money += GetTrainerMoneyToGive(TRAINER_BATTLE_PARAM.opponentB);
+        money = Enchantment_AdjustMoney(money);
         AddMoney(&gSaveBlock1Ptr->money, money);
     }
     else
@@ -12501,6 +12507,7 @@ void BS_TryDoMoveEffectsBeforeMoves(void)
             if (script)
             {
                 gBattleStruct->battlerState[battler].focusPunchBattlers = TRUE;
+                Enchantment_OnConcentration(battler);
                 gBattlescriptCurrInstr = script;
                 return;
             }

@@ -3,6 +3,9 @@
 Experimental branch stacked on PRs #142/#143. Generator `0x020200`, catalog 3;
 new test game required for this generator identity. Existing #144/#145 title
 art is not included. The previous NebulaGBA GBAX core remains compatible.
+The reload/tone fixes keep the same generator identity: an existing 2.2 seed
+remains valid. Updating the ROM invalidates the exact-ROM prepared cache and
+may rebuild it once when continuing; it does not choose a new world seed.
 
 ## Implemented scope
 
@@ -29,8 +32,19 @@ A drawing-only bank allows up to 2048 appearance metatiles while all physical
 map cells keep native IDs/behaviors. Original graphics and occupied palettes
 remain intact. Some secondary pairs have insufficient palette space for all
 seven simultaneous styles: Mauville supports tundra and native sand, with
-fallbacks for other styles. Pond shores retain native colors. This milestone
-is not a complete terrain art library.
+fallbacks for other styles. Tundra now uses separate high-contrast canopy and
+soil ramps, preserving whole trees/grass and the shapes of natural edges.
+Reviewed cliff/jump-ledge, pond and coast layers receive frost/ash tones without
+changing their native attributes. Buildings, signs, flowers, doors and HM tree
+art remain outside the appearance whitelist.
+
+For General/Petalburg, Fortree, Lilycove and Fallarbor pairs, four unused graphics
+slots hold the actual ordinary Icefall/Seafoam floor texture (FRLG metatile
+0x281), with its four native floor colors relocated into a private palette.
+Those secondary callbacks have no animations; native graphics remain an exact
+prefix and no native indices or physics are replaced. Full graphics banks such
+as Mauville/Rustboro retain General floor pixels with the same frost colors.
+This milestone is not a complete terrain art library.
 
 The ecological encounter adapter covers land, fresh/salt water, fishing,
 rocks, hidden encounters, underwater, OWE, DexNav and Pokelocator. Communities
@@ -58,8 +72,12 @@ The native loader copies the validated map cache directly, and connected map
 previews use the same cached physical terrain. A second per-cell publication
 pass is avoided. The delta-aware path remains for repeated publication/tests;
 saved views, script mutations, actors and whole module rejection remain
-supported. Unsafe arrival positions use a native entry fallback. Map entry
-never runs climate/noise, pathfinding or persistence.
+supported. Only a generated change that adds a solid/water arrival hazard
+uses the native entry fallback. Authored colliding doors remain valid warp
+arrivals, so leaving a building reinstalls the prepared terrain and drawing
+bank. Signs, flowers, tree crowns and soil edges retain their native shapes;
+eligible natural parts use the per-metatile biome remap. Map entry never
+runs climate/noise, pathfinding or persistence.
 
 ## Optional persistent preparation cache
 
@@ -86,7 +104,7 @@ Strict C99, ASan/UBSan: 1000 seeds x 72 maps; retained legacy topology fixtures;
 100 worlds with an independent movement verifier; 161280 ecological contexts;
 real encounter/Pokelocator adapter and saved creator/difficulty tests. Cache
 codec tests restore 8 worlds and reject truncated, mismatched or invalid metadata.
-12 visual-bank and 12 module asset tests, atlas/seam and event-island tests pass.
+15 visual-bank and 12 module asset tests, atlas/seam and event-island tests pass.
 
 The real ARM harness checks both seeds, cache publication, deltas, landing,
 saved views, drawing/habitat identity, actual SDK/DMA persistence, foreign
@@ -94,6 +112,15 @@ SAVX ownership and unmarked fallback. Measured region publication maxima:
 2.462 ms and 1.873 ms. Preparation slices: 8.866 ms and 9.539 ms. Warm reconstruction:
 about 162 ms of emulated CPU and **zero generation ticks** (memory-backed VFiles;
 physical Android disk/touch/audio testing remains pending).
+
+Reload regressions execute the real ARM loader/publication/drawing routines:
+two successive returns from an ineligible interior onto unchanged native
+solid cells and doors must restore the bank and match every physical cell.
+Generated tree/water landing hazards must still select the native fallback.
+Native sign/flower IDs and tree/soil silhouettes are checked in every bank
+and biome on the host, with additional drawing checks on the guest. These
+fixtures synthesize map entry; they do not replace an interactive playthrough
+of every building, script or saved-game combination.
 
 Cold preparation remains expensive: roughly 38-40k cooperative calls in these
 fixtures. It needs further acceleration; this is not an instant world creator.

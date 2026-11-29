@@ -317,6 +317,7 @@
 #define VAR_HORIZON_EGG_QUALITIES                      VAR_UNUSED_0x40A8 // five 2-bit grades + five sold flags
 #define VAR_HORIZON_GOODS_SEED_A                       VAR_UNUSED_0x40B8 // rotated item/TM stock, low seed
 #define VAR_HORIZON_GOODS_SEED_B                       VAR_UNUSED_0x40BB // rotated item/TM stock, high seed
+#define VAR_ENCHANTMENT_STEPS                          VAR_UNUSED_0x404E // 0..49 voluntary steps with a living Sloth wearer
 
 // Registered locator target: species (11 bits), method (3), format marker (2).
 // These slots have no native story consumers in their respective games.

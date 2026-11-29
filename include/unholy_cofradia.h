@@ -43,6 +43,8 @@ bool32 CofradiaVaultReturnItem(u8 index);
 bool32 CofradiaVaultReturnAvailable(void);
 bool32 CofradiaVaultCollect(void);
 bool32 CofradiaVaultDescribeMon(u8 index, u8 *name, u32 *value);
+// Read-only identity scan; two means ambiguous/unavailable, never initialize.
+u32 CofradiaVaultCountIdentity(u32 personality, u32 otId);
 bool32 CofradiaVaultDescribeItem(u8 index, enum Item *item, u16 *count, u32 *value);
 
 u32 CofradiaMinimum(u8 difficulty);

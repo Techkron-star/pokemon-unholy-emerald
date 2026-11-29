@@ -16,6 +16,30 @@ static uint16_t sNativeAttributes[512];
 
 struct Counts { unsigned opened, blocked, modules, domains, ports; };
 
+static void VerifyNativeDecorations(void)
+{
+    /* Native General 003 is a sign, 004 is flowers, 00E/00F are tree
+     * crowns and 002 is a soil edge. Their silhouettes must survive every
+     * biome, including protected event islands that keep native physics. */
+    static const uint16_t ids[]={2,3,4,0xE,0xF,0x16,0x17};
+    for(unsigned i=0;i<sizeof(sG2Maps)/sizeof(sG2Maps[0]);++i){
+        const struct G2_Map *m=&sG2Maps[i];
+        const struct G2_VisualBank *bank=m->geography->visual;
+        struct G2_Entry e={0};
+        uint16_t tile;
+        uint8_t biome;
+        sMap=m->mapId;sCell=0;
+        e.tiles=&tile;e.biomes=&biome;
+        for(biome=0;biome<G2_BIOME_COUNT;++biome)
+            for(unsigned j=0;j<sizeof(ids)/sizeof(ids[0]);++j){
+                tile=(uint16_t)(0x3C00u|ids[j]);
+                CHECK(G2_VisualCell(m,&e,0)==bank->remap[(unsigned)biome*512u+ids[j]]);
+                CHECK(tile==(uint16_t)(0x3C00u|ids[j]));
+                if(ids[j]==3 || ids[j]==4)CHECK(G2_VisualCell(m,&e,0)==ids[j]);
+            }
+    }
+}
+
 static int Neighbor(const struct G2_Map *m,unsigned k,unsigned direction)
 {
     unsigned x=k%m->width,y=k/m->width;
@@ -193,6 +217,7 @@ static struct Counts Verify(const struct G2_Map *m,const struct G2_Entry *e)
 
 int main(int argc,char **argv)
 {
+    VerifyNativeDecorations();
     FILE *attributes=fopen("data/tilesets/primary/general/metatile_attributes.bin","rb");
     if(!attributes)attributes=fopen("../../data/tilesets/primary/general/metatile_attributes.bin","rb");
     CHECK(attributes && fread(sNativeAttributes,sizeof(*sNativeAttributes),512u,attributes)==512u);

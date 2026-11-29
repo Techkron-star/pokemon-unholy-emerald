@@ -36,6 +36,37 @@ struct VaultRecord
 };
 STATIC_ASSERT(UNHOLY_SAVE5_COFRADIA_VAULT_OFFSET + sizeof(struct VaultRecord) <= UNHOLY_SAVE5_PAYLOAD_BYTES, CofradiaVaultFitsSave5);
 
+static bool32 BlankCustody(const void *data, u32 bytes)
+{
+    const u8 *p = data;
+    bool32 zero = TRUE, erased = TRUE;
+    while (bytes--)
+    {
+        if (*p != 0) zero = FALSE;
+        if (*p++ != 0xFF) erased = FALSE;
+        if (!zero && !erased) return FALSE;
+    }
+    return TRUE;
+}
+u32 CofradiaVaultCountIdentity(u32 personality, u32 otId)
+{
+    if (!gPokemonStoragePtr) return 0;
+    const struct SaveBlock5 *block = &gPokemonStoragePtr->unholySave5;
+    if (BlankCustody(block, sizeof(*block))) return 0;
+    if (!UnholySave5_Validate(block)) return 2;
+    const struct VaultRecord *v = (const void *)(block->payload + UNHOLY_SAVE5_COFRADIA_VAULT_OFFSET);
+    if (BlankCustody(v, sizeof(*v))) return 0;
+    if (v->magic != VAULT_MAGIC || v->version != VAULT_VERSION) return 2;
+    u32 count = 0;
+    for (u32 i = 0; i < COFRADIA_VAULT_MON_CAPACITY; i++)
+    {
+        const struct BoxPokemon *box = &v->mons[i].mon.box;
+        if (v->mons[i].origin && box->hasSpecies && !box->isBadEgg
+         && box->personality == personality && box->otId == otId) count++;
+    }
+    return min(count, 2);
+}
+
 static struct VaultRecord *GetVault(void)
 {
     struct SaveBlock5 *block = UnholySave5_Get();

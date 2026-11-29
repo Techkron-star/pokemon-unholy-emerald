@@ -1,4 +1,5 @@
 #include "global.h"
+#include "unholy_enchantments.h"
 #include "unholy_cofradia.h"
 #include "battle_unholy_abilities.h"
 #include "battle.h"
@@ -4948,6 +4949,7 @@ static bool32 TryDoMoveEffectsBeforeMoves(void)
                 if (script)
                 {
                     gBattleStruct->battlerState[battler].focusPunchBattlers = TRUE;
+                    Enchantment_OnConcentration(battler);
                     BattleScriptExecute(script);
                     return TRUE;
                 }

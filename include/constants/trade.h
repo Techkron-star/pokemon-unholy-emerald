@@ -31,13 +31,15 @@ enum CanTradeMon
     CANT_TRADE_NATIONAL,
     CANT_TRADE_EGG_YET,
     CANT_TRADE_INVALID_MON,
-    CANT_TRADE_PARTNER_EGG_YET
+    CANT_TRADE_PARTNER_EGG_YET,
+    CANT_TRADE_ENCHANTMENT,
 };
 
 // Return values for CheckValidityOfTradeMons
 #define PLAYER_MON_INVALID   0
 #define BOTH_MONS_VALID      1
 #define PARTNER_MON_INVALID  2
+#define PLAYER_MON_ENCHANTED 3
 
 // Return values for GetGameProgressForLinkTrade
 #define TRADE_BOTH_PLAYERS_READY      0

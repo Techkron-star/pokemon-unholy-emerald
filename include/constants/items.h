@@ -1125,6 +1125,12 @@ enum __attribute__((packed)) Item
     ITEM_GEAR_GLICERINA = 939,
     ITEM_GEAR_ABONO = 940,
     ITEM_MAX_SOUP = 941,
+    // Enchantments: append-only portable runes, independent of Gear/held item.
+    ITEM_RUNE_KINDNESS = 942,
+    ITEM_RUNE_WRATH = 943,
+    ITEM_RUNE_SLOTH = 944,
+    ITEM_RUNE_PATIENCE = 945,
+    ITEM_RUNE_GREED = 946,
     ITEMS_COUNT,
     ITEM_FIELD_ARROW = ITEMS_COUNT,
 };

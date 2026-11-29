@@ -1,4 +1,6 @@
 #include "global.h"
+#include "unholy_enchantments.h"
+#include "unholy_localization.h"
 #include "hfc_watch_services.h"
 #include "malloc.h"
 #include "battle_anim.h"
@@ -101,6 +103,7 @@ enum {
     MSG_MON_CANT_BE_TRADED,
     MSG_EGG_CANT_BE_TRADED,
     MSG_FRIENDS_MON_CANT_BE_TRADED,
+    MSG_REMOVE_ENCHANTMENT,
 };
 
 // IDs for QueueAction
@@ -114,6 +117,7 @@ enum {
     QUEUE_MON_CANT_BE_TRADED,
     QUEUE_EGG_CANT_BE_TRADED,
     QUEUE_FRIENDS_MON_CANT_BE_TRADED,
+    QUEUE_REMOVE_ENCHANTMENT,
 };
 
 #define QUEUE_DELAY_MSG   3
@@ -1522,6 +1526,10 @@ static void CB_ProcessSelectedMonInput(void)
             SetReadyToTrade();
             gSprites[sTradeMenu->cursorSpriteId].invisible = TRUE;
             break;
+        case CANT_TRADE_ENCHANTMENT:
+            QueueAction(QUEUE_DELAY_MSG, QUEUE_REMOVE_ENCHANTMENT);
+            sTradeMenu->callbackId = CB_HANDLE_TRADE_CANCELED;
+            break;
         case CANT_TRADE_LAST_MON:
             QueueAction(QUEUE_DELAY_MSG, QUEUE_ONLY_MON2);
             sTradeMenu->callbackId = CB_HANDLE_TRADE_CANCELED;
@@ -1564,6 +1572,8 @@ static void CB_ShowTradeMonSummaryScreen(void)
 
 static u8 CheckValidityOfTradeMons(u8 *aliveMons, u8 playerPartyCount, u8 playerMonIdx, u8 partnerMonIdx)
 {
+    if (Enchantment_GetEquipped(&gParties[B_TRAINER_PLAYER][playerMonIdx]) != ENCHANTMENT_NONE)
+        return PLAYER_MON_ENCHANTED;
     int i;
     enum Species partnerSpecies;
     u8 hasLiveMon = 0;
@@ -1607,6 +1617,10 @@ static bool32 CheckMonsBeforeTrade(void)
                                                 sTradeMenu->cursorPosition,
                                                 sTradeMenu->partnerCursorPosition))
     {
+    case PLAYER_MON_ENCHANTED:
+        QueueAction(QUEUE_DELAY_MSG, QUEUE_REMOVE_ENCHANTMENT);
+        SetLinkData(LINKCMD_READY_CANCEL_TRADE, 0);
+        break;
     case PLAYER_MON_INVALID:
         QueueAction(QUEUE_DELAY_MSG, QUEUE_ONLY_MON2);
         SetLinkData(LINKCMD_READY_CANCEL_TRADE, 0);
@@ -2207,6 +2221,9 @@ static void DoQueuedActions(void)
                 case QUEUE_EGG_CANT_BE_TRADED:
                     PrintTradeMessage(MSG_EGG_CANT_BE_TRADED);
                     break;
+                case QUEUE_REMOVE_ENCHANTMENT:
+                    PrintTradeMessage(MSG_REMOVE_ENCHANTMENT);
+                    break;
                 case QUEUE_FRIENDS_MON_CANT_BE_TRADED:
                     PrintTradeMessage(MSG_FRIENDS_MON_CANT_BE_TRADED);
                     break;
@@ -2220,7 +2237,10 @@ static void DoQueuedActions(void)
 static void PrintTradeMessage(u8 messageId)
 {
     FillWindowPixelBuffer(0, PIXEL_FILL(1));
-    AddTextPrinterParameterized(0, FONT_NORMAL, sMessages[messageId], 0, 1, TEXT_SKIP_DRAW, NULL);
+    const u8 *message = messageId == MSG_REMOVE_ENCHANTMENT
+        ? UnholyLocalize(COMPOUND_STRING("Remove the enchantment\nfrom Summary first."), COMPOUND_STRING("Quita el encantamiento\ndesde el resumen primero."))
+        : sMessages[messageId];
+    AddTextPrinterParameterized(0, FONT_NORMAL, message, 0, 1, TEXT_SKIP_DRAW, NULL);
     DrawTextBorderOuter(0, 20, 12);
     PutWindowTilemap(0);
     CopyWindowToVram(0, COPYWIN_FULL);
@@ -2388,6 +2408,7 @@ static void SaveTradeGiftRibbons(void)
 
 static enum CanTradeMon CanTradeSelectedMon(struct Pokemon *playerParty, int partyCount, int monIdx)
 {
+    if (Enchantment_GetEquipped(&playerParty[monIdx]) != ENCHANTMENT_NONE) return CANT_TRADE_ENCHANTMENT;
     int i, numMonsLeft;
     struct LinkPlayer *partner;
     enum Species species[PARTY_SIZE];
@@ -2576,6 +2597,7 @@ int CanRegisterMonForTradingBoard(struct RfuGameCompatibilityData player, enum S
 // Unlike later generations, this version of Spin Trade isnt only for Eggs
 enum CanTradeMon CanSpinTradeMon(struct Pokemon *mon, u16 monIdx)
 {
+    if (Enchantment_GetEquipped(&mon[monIdx]) != ENCHANTMENT_NONE) return CANT_TRADE_ENCHANTMENT;
     int i, version, versions, canTradeAnyMon, numMonsLeft;
     enum Species speciesArray[PARTY_SIZE];
 

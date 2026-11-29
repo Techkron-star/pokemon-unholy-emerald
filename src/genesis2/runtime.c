@@ -426,7 +426,10 @@ const u16 *G2_MapSourceForLoad(const struct MapHeader *header)
     {
         u32 k=(u32)y*header->mapLayout->width+(u32)x;
         u16 old=header->mapLayout->map[k],now=entry->tiles[k];
-        if ((now&MAPGRID_COLLISION_MASK) || ((old>>12)!=1u && (now>>12)==1u))
+        /* Authored warp arrivals may be colliding door metatiles. Only a
+         * generated change can introduce a new landing hazard; rejecting an
+         * intact door also suppresses the map's drawing bank on every exit. */
+        if (now!=old && ((now&MAPGRID_COLLISION_MASK) || ((old>>12)!=1u && (now>>12)==1u)))
         { sUnsafeLanding=TRUE; return NULL; }
     }
     sPreparedEntry=entry;

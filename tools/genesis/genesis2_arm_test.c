@@ -8,6 +8,8 @@
 #include <mgba-util/vfs.h>
 #include "genesis2/world.h"
 #include "genesis2/assets.generated.h"
+#include "genesis2/visuals.h"
+#include "constants/metatile_behaviors.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +42,8 @@ static void native_grid(const struct G2_Map *m,uint32_t base)
 }
 static uint32_t live_cell(const struct G2_Map *m,uint32_t base,unsigned k)
 {return base+2*((k/m->width+7)*(m->width+15)+k%m->width+7);}
+static void copy_header(uint32_t destination,uint32_t source)
+{for(unsigned j=0;j<28;j+=4)write32(destination+j,read32(source+j));}
 static void arguments(uint32_t a,uint32_t b,uint32_t c,uint32_t d,uint32_t e)
 {
     assert(core->writeRegister(core,"r0",a));assert(core->writeRegister(core,"r1",b));
@@ -95,6 +99,7 @@ int main(int argc,char **argv)
     printf("PASS persistent cache: native SDK/DMA restore %.3f ms, zero generation ticks\n",restoreCycles*1000.0/16777216.0);
     while(read32(s[0]+32)==2) call(s[2]);
     uint32_t maxApply=0, changed=0,expectedHits=0,moduleTests=0;
+    unsigned solidReloads=0,doorReloads=0,blockedArrivals=0,waterArrivals=0,decorationChecks=0;
     for(unsigned i=1;i<sizeof(sG2Maps)/sizeof(sG2Maps[0]);++i) {
         const struct G2_Map *m=&sG2Maps[i];
         struct G2_World hostWorld;struct G2_Entry expectedEntry;
@@ -104,7 +109,7 @@ int main(int argc,char **argv)
         assert(expectedEntry.phase==G2_READY);
         uint32_t group=read32(s[15]+4*(m->mapId>>8));
         uint32_t header=read32(group+4*(m->mapId&255));
-        for(unsigned j=0;j<28;j+=4)write32(s[12]+j,read32(header+j));
+        copy_header(s[12],header);
         assert(core->busRead16(core,s[12]+0x12)==m->layoutId);
         core->busWrite8(core,s[9]+4,m->mapId>>8);
         core->busWrite8(core,s[9]+5,m->mapId&255);
@@ -130,6 +135,73 @@ int main(int argc,char **argv)
                 ++changed;
                 editedLive=s[14]+2*((y+7)*(m->width+15)+x+7);
             }
+        }
+        /* A building exit can target its unchanged, colliding native door.
+         * That is a valid authored arrival, not a generated obstruction.
+         * Exercise two returns after an ineligible interior clears drawing
+         * publication, plus genuine generated tree/water landing hazards. */
+        unsigned n=(unsigned)m->width*m->height,cases[4]={n,n,n,n};
+        for(unsigned k=0;k<n;++k){
+            uint16_t old=m->native[k],now=expectedEntry.tiles[k];
+            unsigned id=old&G2_ID_MASK;
+            unsigned behavior=m->geography->visual->attributes[id]&255u;
+            if(old==now && (now&G2_COLLISION_MASK)){
+                if(cases[0]==n)cases[0]=k;
+                if(cases[1]==n && (behavior==MB_ANIMATED_DOOR || behavior==MB_NON_ANIMATED_DOOR))cases[1]=k;
+            }
+            if(old!=now && !(old&G2_COLLISION_MASK) && (now&G2_COLLISION_MASK) && cases[2]==n)cases[2]=k;
+            if(old!=now && (old>>12)!=1u && (now>>12)==1u && cases[3]==n)cases[3]=k;
+        }
+        for(unsigned kind=0;kind<4;++kind){
+            unsigned k=cases[kind];
+            if(k==n)continue;
+            for(unsigned revisit=0;revisit<(kind<2?2u:1u);++revisit){
+                arguments(0,0,0,0,0);call(s[22]);
+                core->busWrite16(core,s[12]+0x12,0xFFFF);call(s[3]);
+                copy_header(s[12],header);
+                core->busWrite16(core,s[9],k%m->width);core->busWrite16(core,s[9]+2,k/m->width);
+                arguments(s[12],0,0,0,0);call(s[22]);
+                int32_t reload=0;assert(core->readRegister(core,"r0",&reload));
+                if(kind<2){
+                    if(!reload)fprintf(stderr,"native collision incorrectly rejected: map=%u cell=%u kind=%u value=%04x\n",m->mapId,k,kind,m->native[k]);
+                    assert(reload==cached);
+                    for(unsigned cell=0;cell<n;++cell)
+                        core->busWrite16(core,live_cell(m,s[14],cell),core->busRead16(core,(uint32_t)reload+2*cell));
+                    call(s[3]);++expectedHits;
+                    assert(read32(s[12])!=read32(header)); /* Drawing bank reinstalled. */
+                    for(unsigned cell=0;cell<n;++cell){
+                        assert(core->busRead16(core,live_cell(m,s[14],cell))==expectedEntry.tiles[cell]);
+                        if(cell%31u)continue;
+                        arguments(cell%m->width+7,cell/m->width+7,expectedEntry.tiles[cell]&G2_ID_MASK,0,0);call(s[21]);
+                        int32_t visual=0;assert(core->readRegister(core,"r0",&visual));
+                        assert((uint16_t)visual==expectedEntry.appearance[cell]);
+                    }
+                    if(kind==0)++solidReloads;else ++doorReloads;
+                }else{
+                    assert(!reload);native_grid(m,s[14]);call(s[3]);
+                    assert(read32(s[12])==read32(header)); /* Native entry fallback. */
+                    for(unsigned cell=0;cell<n;++cell)
+                        assert(core->busRead16(core,live_cell(m,s[14],cell))==m->native[cell]);
+                    if(kind==2)++blockedArrivals;else ++waterArrivals;
+                }
+                assert(read32(s[0]+8)==nTicks);
+            }
+        }
+        copy_header(s[12],header);
+        core->busWrite16(core,s[9],landing%m->width);core->busWrite16(core,s[9]+2,landing/m->width);
+        arguments(s[12],0,0,0,0);call(s[22]);
+        native_grid(m,s[14]);
+        for(unsigned k=0;k<n;++k)core->busWrite16(core,live_cell(m,s[14],k),core->busRead16(core,(uint32_t)cached+2*k));
+        call(s[3]);++expectedHits;
+        for(unsigned k=0;k<n;++k){
+            unsigned id=expectedEntry.tiles[k]&G2_ID_MASK;
+            if(id!=2 && id!=3 && id!=4 && id!=0xE && id!=0xF)continue;
+            uint16_t expected=m->geography->visual->remap[(unsigned)expectedEntry.biomes[k]*512u+id];
+            arguments(k%m->width+7,k/m->width+7,id,0,0);call(s[21]);
+            int32_t visual=0;assert(core->readRegister(core,"r0",&visual));
+            assert((uint16_t)visual==expected && expectedEntry.appearance[k]==expected);
+            if(id==3 || id==4)assert((uint16_t)visual==id);
+            ++decorationChecks;
         }
         /* Actual guest habitat and drawing cache agree with world identity. */
         arguments(m->width/2,m->height/2,0x0203F100,0,0);call(s[20]);
@@ -202,7 +274,11 @@ int main(int argc,char **argv)
         free(hostStorage);
     }
     assert(changed && read32(s[0]+16)==expectedHits);
+    assert(solidReloads && doorReloads && decorationChecks);
     if(seed==12)assert(moduleTests);
+    if(seed==12)assert(blockedArrivals && waterArrivals);
+    printf("PASS reload fixtures: %u native solid returns, %u door returns, %u generated blocked and %u water fallbacks, %u intact decorations\n",
+           solidReloads,doorReloads,blockedArrivals,waterArrivals,decorationChecks);
     fprintf(stderr,"ARM profile: %u ticks, maxTick %.3fms, maxApply %.3fms\n",ticks,maxTick*1000.0/16777216.0,maxApply*1000.0/16777216.0);
     assert(maxTick < 167772); /* <10 ms: intro/UI keeps the rest of a frame */
     assert(maxApply < 100000);

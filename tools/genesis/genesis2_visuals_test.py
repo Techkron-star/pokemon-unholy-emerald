@@ -21,7 +21,7 @@ class VisualTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.banks={name:v.build_visual_bank(ROOT,layout(name))
-                   for name in ('Petalburg','Rustboro','Mauville')}
+                   for name in ('Petalburg','Rustboro','Mauville','Fortree','Lilycove','Fallarbor')}
         cls.primary=v.tileset_folder(ROOT,'gTileset_General')
         cls.attrs=v.words((cls.primary/'metatile_attributes.bin').read_bytes())
 
@@ -38,10 +38,16 @@ class VisualTests(unittest.TestCase):
             native=[b for tile in v.indexed_png(self.primary/'tiles.png')+v.indexed_png(secondary/'tiles.png') for b in tile]
             self.assertEqual(bank['tiles'][:len(native)],native)
             self.assertEqual(len(bank['tiles']),32768)
-            self.assertEqual(set(bank['tiles'][len(native):])-{0},set())
-            # No new graphic slots can overlap native animation write ranges.
+            self.assertEqual(set(bank['tiles'][bank['tileCount']*32:])-{0},set())
+            texture=bank['provenance']['tundraTexture']
+            appended=set(texture.get('graphics',[]))
+            if appended:
+                self.assertIn('gTileset_'+name,v.ICE_GRAPHICS_SECONDARIES)
+                self.assertEqual(appended,set(range(len(native)//32,len(native)//32+4)))
+                # All allowed secondary callbacks are NULL; General writes <512.
+                self.assertGreaterEqual(min(appended),512)
             for ref in bank['metatiles'][bank['original']['metatileCount']*8:bank['metatileCount']*8]:
-                self.assertLess(ref&1023,512)
+                self.assertTrue((ref&1023)<512 or (ref&1023) in appended)
 
     def test_only_unused_map_palettes_are_modified(self):
         for bank in self.banks.values():
@@ -123,10 +129,12 @@ class VisualTests(unittest.TestCase):
 
     def test_reproducibility_and_source_provenance(self):
         bank=self.banks['Petalburg']
-        self.assertEqual(bank,v.build_visual_bank(ROOT,layout()))
+        for name,expected in self.banks.items():
+            self.assertEqual(expected,v.build_visual_bank(ROOT,layout(name)))
         self.assertEqual(bank['hash'],v.crc({k:x for k,x in bank.items() if k!='hash'}))
         sources=bank['provenance']['sourceSha256']
-        self.assertEqual(len(sources),38)
+        self.assertEqual(len(sources),41)
+        self.assertIn('data/tilesets/secondary/seafoam_islands_frlg/tiles.png',sources)
         self.assertTrue(all(len(s)==64 for s in sources.values()))
         self.assertIn('data/tilesets/primary/general/palettes/02.pal',sources)
 
@@ -147,6 +155,50 @@ class VisualTests(unittest.TestCase):
         self.assertEqual(bank['styles'][v.ASHLAND]['floor'],1)
         self.assertTrue(any('ashland' in w.get('biomes',[]) for w in bank['warnings']))
         self.assertEqual(bank['styles'][v.DESERT]['floor'],0x121)
+
+    def test_icefall_floor_reuses_native_pixels_in_private_slots(self):
+        bank=self.banks['Petalburg'];source,tiles,pal=v.ice_floor_source(ROOT)
+        refs=bank['metatiles'][bank['styles'][v.TUNDRA]['floor']*8:][:4]
+        self.assertEqual(len(set(r&1023 for r in refs)),4)
+        for ref,tile in zip(refs,tiles):
+            start=(ref&1023)*32
+            self.assertEqual(bank['tiles'][start:start+32],tile)
+            self.assertEqual(bank['palettes'][(ref>>12)*16+12:(ref>>12)*16+16],pal[1:5])
+        animations=(ROOT/'src/tileset_anims.c').read_text()
+        for symbol in v.ICE_GRAPHICS_SECONDARIES:
+            name=symbol.removeprefix('gTileset_')
+            callback=animations.split('void InitTilesetAnim_'+name+'(void)',1)[1].split('}',1)[0]
+            self.assertIn('sSecondaryTilesetAnimCallback = NULL;',callback)
+        for name in ('Mauville','Rustboro'):
+            fallback=self.banks[name]
+            self.assertFalse(fallback['provenance']['tundraTexture']['used'])
+            floor=fallback['styles'][v.TUNDRA]['floor']
+            self.assertTrue(all((r&1023)<512 for r in fallback['metatiles'][floor*8:floor*8+8]))
+
+    def test_complete_frost_canopies_and_natural_edge_layers(self):
+        bank=self.banks['Petalburg'];row=bank['remap'][v.TUNDRA*512:(v.TUNDRA+1)*512]
+        floor=bank['styles'][v.TUNDRA]['floor'];palette=bank['metatiles'][floor*8]>>12
+        native=v.words((self.primary/'metatiles.bin').read_bytes())
+        for mid in (0xE,0xF,0x16,0x17,0x1D6,0x1D7,0x1E6,0x1E7,2,0x6E,0x70,0xB0,0x85,0xD6,0x121,0x178):
+            self.assertNotEqual(row[mid],mid)
+            refs=bank['metatiles'][row[mid]*8:row[mid]*8+8]
+            for old,new in zip(native[mid*8:mid*8+8],refs):
+                self.assertEqual(old&0xFFF,new&0xFFF)
+                self.assertEqual(new>>12,palette if old>>12 in (2,3,5) else old>>12)
+        colors=bank['palettes'][palette*16:(palette+1)*16]
+        # Canopy retains strong ordered contrast; its shades differ from floor.
+        light=[sum((c&31,(c>>5)&31,(c>>10)&31)) for c in colors[1:5]]
+        self.assertEqual(light,sorted(light,reverse=True))
+        self.assertGreater(light[0]-light[-1],30)
+        self.assertNotEqual(colors[1:5],colors[12:16])
+
+    def test_buildings_events_and_hm_are_never_recolored(self):
+        for bank in self.banks.values():
+            for biome in range(7):
+                row=bank['remap'][biome*512:(biome+1)*512]
+                for mid in [mid for mid in range(512) if v.classify_general(mid,self.attrs) is None]:
+                    self.assertIsNone(v.classify_general(mid,self.attrs))
+                    self.assertEqual(row[mid],mid)
 
     def test_emitted_bank_compiles_c99(self):
         compiler=shutil.which('cc')
