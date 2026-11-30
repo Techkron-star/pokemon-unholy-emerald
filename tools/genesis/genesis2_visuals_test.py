@@ -46,8 +46,14 @@ class VisualTests(unittest.TestCase):
                 self.assertEqual(appended,set(range(len(native)//32,len(native)//32+4)))
                 # All allowed secondary callbacks are NULL; General writes <512.
                 self.assertGreaterEqual(min(appended),512)
-            for ref in bank['metatiles'][bank['original']['metatileCount']*8:bank['metatileCount']*8]:
-                self.assertTrue((ref&1023)<512 or (ref&1023) in appended)
+            for mid in range(bank['original']['metatileCount'],bank['metatileCount']):
+                refs=bank['metatiles'][mid*8:mid*8+8]
+                if name=='Fortree' and mid in bank['longGrassRoots']:
+                    original=bank['metatiles'][0x208*8:0x208*8+8]
+                    self.assertEqual([v&0xFFF for v in refs],[v&0xFFF for v in original])
+                    self.assertEqual(bank['attributes'][mid],bank['attributes'][0x208])
+                else:
+                    for ref in refs:self.assertTrue((ref&1023)<512 or (ref&1023) in appended)
 
     def test_only_unused_map_palettes_are_modified(self):
         for bank in self.banks.values():

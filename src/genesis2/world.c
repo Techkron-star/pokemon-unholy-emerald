@@ -262,7 +262,8 @@ uint32_t G2_Tick(struct G2_World *w, uint32_t budget)
         else if (e->phase == G2_RENDER)
         {
             if (e->biomes) e->biomes[k]=UINT8_MAX;
-            if (e->encounterAnchor == G2_NO_NODE && (m->native[k] & G2_ID_MASK) == G2_TALL
+            if (e->encounterAnchor == G2_NO_NODE
+                && ((m->native[k] & G2_ID_MASK) == G2_TALL || (m->native[k] & G2_ID_MASK) == 0x15u)
                 && !(m->native[k] & G2_COLLISION_MASK)) e->encounterAnchor = (uint16_t)k;
             e->tiles[k] = m->geography && (m->editable[k / 8u] & (1u << (k % 8u)))
                 ? G2_GroundCell(m,e,w->seed,k,

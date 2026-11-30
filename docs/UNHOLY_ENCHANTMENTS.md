@@ -40,6 +40,18 @@ Pokémon sin runa. Para sustituirla, el menú indica hacerlo desde Resumen →
 START → Encantamiento; allí compara y pide confirmar. También se puede quitar.
 La pestaña RUNA muestra nombre y descripción en español/inglés.
 
+Una médium con el sprite nativo Hex Maniac vende las cinco runas en Monte
+Pírico, primer piso, en (15,8), fuera de puertas y pasillos estrechos. El
+mostrador usa el PokéMart nativo con cantidades, confirmación, dinero y espacio
+de mochila; permite comprar más copias aunque ya haya una en mochila o PC.
+Solo sus diálogos de entrada/salida cambian entre español e inglés; las
+opciones generales de tienda conservan la localización actual del juego.
+
+Precios provisionales del mostrador: Bondad 8.000, Ira 12.000, Pereza 12.000,
+Paciencia 10.000 y Avaricia 15.000. No aplica el descuento PokéNews ni cambia
+los precios de otras tiendas. El precio global de las runas sigue siendo cero
+y mantienen su protección de objeto clave contra venta/intercambio ordinario.
+
 El intercambio devuelve la runa anterior a la mochila. Si no cabe, revierte
 el inventario y conserva la anterior. La confirmación comprueba tanto los
 bytes del Pokémon como la asociación persistente para rechazar una revisión

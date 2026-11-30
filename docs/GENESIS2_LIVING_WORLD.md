@@ -12,7 +12,7 @@ fingerprint; its current viewport may retain old art until leaving that zone.
 
 ## Implemented scope
 
-72 eligible native zones, 185486 cells. 44 zones have reviewed natural movement
+72 eligible native zones, 185486 cells. 46 zones have reviewed natural movement
 envelopes; cities retain geometry/buildings and receive equivalent terrain
 appearances. Original map dimensions, connections, protected event islands,
 HM boundaries and unreviewed caves remain authored. This does **not** generate
@@ -28,24 +28,49 @@ Natural domains may open former trees/seabed and compose complete trees,
 4x4 ponds and a reviewed 5x5 island. Seeded breadth-first parent trees reserve
 ports and branches. An independent verifier checks actual Walk/Surf behavior;
 protected cells and native movement interfaces remain intact. Original forest
-strips clipped by an event island are retained completely. Native cliff and
+units clipped by an event island are retained completely. Native cliff and
 coast geometry is still largely preserved.
 
-Native forest footprints include their passable crown row and mixed native
-left/right variants (for example D4/D7). Vertical joins follow the same side;
-neighboring trees remain separate strips, rather than freezing an entire
-connected forest. A strip crossing protection is preserved as a whole. Jagged
-Pass retains climate/fauna/appearance with an entirely protected physical map.
-Small-forest 00E/00F crowns are retained with their already protected bodies;
-their LAND metadata still supplies native movement ports.
+Forest bodies now form local 2x2 large-tree units or single small-tree units,
+with native crown dependencies. Removing a neighboring tree closes the retained
+silhouette with exact General sides, roots and passable crowns. Unknown art
+and authored event pockets remain protected. This frees interior forest instead
+of freezing map-height strips. Newly composed trees still use all six cells
+of the reviewed 2x3 RustboroCity (26,26) source, including its passable crown.
+Petalburg Woods keeps its separate map and warps.
 
-The standalone tree now has six cells (2x3), including the missing 1CE/1CF tip.
-Its reviewed source is RustboroCity (26,26): 31CE,31CF / 05D6,05D7 / 05E6,05E7.
-Module catalog format 2 explicitly normalizes only body elevation to 3;
-graphics, behavior and collision are unchanged. The crown stays passable and
-the lower four cells stay solid. All six pieces use the origin's biome remap,
-without indexing the old four-body-piece style array. A one-cell clearance
-also rejects retained native forest art, preventing overlapping crowns.
+Fortree's ordinary long grass and its secondary southern fringe are also
+replaceable. Clearing part of a patch closes the remaining edge with native
+Fortree 208 on passable ground; its graphics and behavior are explicitly
+reviewed. The biome bank recolors both the grass and the root. After story/HM
+partition refinement, Petalburg Woods has 704 editable cells and Route119 has
+1875 (up from 445 and 403 respectively). Buildings, ledges, bridges, scene
+islands and other unreviewed mechanisms remain authored.
+
+Two exact Route104 puddle footprints are walkable and never require Surf.
+Four larger lake compositions and three larger island compositions up to 6x6
+reuse verified native 2x2 coast neighborhoods. Ocean composition reserves
+Surf corridors, all native interfaces and the complete Briney boat journeys.
+Generated water cannot replace a required early walking corridor. Repairing a
+rejected module restores the generated ground contract, not a former forest's
+solid collision bits.
+
+Capability signatures split editable regions before generation. Their inputs
+include Cut/Rock Smash objects, the Aqua bridge blockade and Devon scenes.
+Unclassified native passable interfaces are reserved too, including underwater
+exit approaches. See GENESIS2_PROGRESSION.md for the finite proof and limits.
+
+A Hex Maniac rune vendor on MtPyre1F reuses the native shop with local prices,
+bulk purchases and normal inventory/money rollback. Ordinary route trainers
+can draw legal species/learnsets from the prepared biome without changing
+trainer IDs, levels, defeat flags or important encounters. See
+UNHOLY_ENCHANTMENTS.md and GENESIS2_TRAINERS.md.
+
+Mirage Tower can use a seed-stable desert access marker leading to a contained
+desert approach with the native facade and collapse. Early accessible sites
+are preferred; unavailable safe desert sites preserve the native access.
+Interiors, fossils and Mach Bike puzzle remain native. This relocates access,
+not a full tower graphic into every route bank. See GENESIS2_MIRAGE.md.
 
 A drawing-only bank allows up to 2048 appearance metatiles while all physical
 map cells keep native IDs/behaviors. Original graphics and occupied palettes
@@ -123,13 +148,20 @@ Strict C99, ASan/UBSan: 1000 seeds x 72 maps; retained legacy topology fixtures;
 100 worlds with an independent movement verifier; 161280 ecological contexts;
 real encounter/Pokelocator adapter and saved creator/difficulty tests. Cache
 codec tests restore 8 worlds and reject truncated, mismatched or invalid metadata.
-15 visual-bank and 12 module asset tests, atlas/seam and event-island tests pass.
+15 visual-bank, 12 base-module, 10 water-asset, seven local-forest and
+eight progression unit tests pass. The independent 100-world run checks
+14037 capability/interface partitions, 13200 story anchors and 189500 ship
+cells. Thirty-two worlds also exercise deterministic desert-site selection.
+Native shop, trainer ecology, runes, boot and Mirage collapse run on the real
+ARM ROM; Android hardware testing remains pending.
 
 The real ARM harness checks both seeds, cache publication, deltas, landing,
 saved views, drawing/habitat identity, actual SDK/DMA persistence, foreign
 SAVX ownership and unmarked fallback. Measured region publication maxima after the canopy fix:
-below 1.1 ms in both fixtures. Preparation slices stay below 10 ms. Warm reconstruction:
-about 161 ms of emulated CPU and **zero generation ticks** (memory-backed VFiles;
+about 2.1 ms in these fixtures. Preparation slices stay below 10 ms using
+single-unit jobs and a roughly 3.5 ms target budget. Walkable puddles skip
+unnecessary actor hazard scans on publication. Warm reconstruction:
+about 163 ms of emulated CPU and **zero generation ticks** (memory-backed VFiles;
 physical Android disk/touch/audio testing remains pending).
 
 Reload regressions execute the real ARM loader/publication/drawing routines:
@@ -146,7 +178,7 @@ seed 12, separate neighboring strips, all six tree pieces across biome edges,
 and independently checked native forest envelope/clearance across 100 worlds.
 The older 2x2 recipe was incomplete; its historical preview is superseded.
 
-Cold preparation remains expensive: roughly 37-38k cooperative calls in these
+Cold preparation remains expensive: roughly 75-80k smaller cooperative calls in these
 fixtures. It needs further acceleration; this is not an instant world creator.
 The next geometry work must replace authored inter-map topology, coastlines
 and cave networks while retaining only reviewed story/progression anchors.
@@ -159,6 +191,12 @@ make -C tools/genesis genesis2-climate-test genesis2-fauna-test genesis2-geograp
 python3 tools/genesis/genesis2_creator_test.py --sanitize
 python3 tools/genesis/genesis2_visuals_test.py
 python3 tools/genesis/genesis2_forest_test.py
+python3 tools/genesis/genesis2_forest_regions_test.py
+python3 tools/genesis/genesis2_water_assets_test.py
+python3 tools/genesis/genesis2_progression_test.py --seeds 100
+python3 tools/genesis/genesis2_mirage_test.py
+make -C tools/genesis genesis2-landmarks-test
+ASAN_OPTIONS=detect_leaks=0 python3 tools/genesis/genesis2_trainers_test.py --sanitize
 make GBAX=1 -j4 all
 python3 tools/genesis/genesis2_arm_test.py --core ../mgba/build-libretro/mgba_libretro.so
 python3 tools/genesis/genesis2_boot_test.py --core ../mgba/build-libretro/mgba_libretro.so

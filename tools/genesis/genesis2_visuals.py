@@ -39,7 +39,13 @@ ICE_GRAPHICS_SECONDARIES=frozenset(('gTileset_Petalburg','gTileset_Fortree',
 ICE_FLOOR_METATILE=0x281
 ICE_PRIMARY_GRAPHICS=640
 ICE_PRIMARY_METATILES=640
+FORTREE_ROOT_REVIEW={
+    'tiles.png':'d366e2c756a226d916b010e2027f851ac912ed43d418e4e5efb419b7cf03fe15',
+    'metatiles.bin':'6b2cca5405514a7c69ad65575ead55ea69d2936bf6a9925ffad8db32c80e06b0',
+    'metatile_attributes.bin':'a26d3ee08beba6c1c5a4b450d30555ec2c1e69ec77c34beb3c3ced7a34df901c',
+}
 POND_IDS=frozenset((0xA1,0xB0,0xB1,0xB2,0xB8,0xBA,0xC0,0xC2))
+PUDDLE_IDS=frozenset((0xC8,0xC9,0xCA,0xD0,0xD1,0xD2,0xD8,0xD9,0xDA))
 SHORE_IDS=(2,0xB0,0xB1,0xB2,0xB8,0xBA,0xC0,0xC2)
 NATIVE_STYLE={'floor':1,'tall':0xD,'tree':list(TREE_IDS),'pond':0xA1}
 NATURAL_REVIEW_SHA256='b10166cd6694de1041500e7e810b01bd74e58a34b59a188e48043d8a36d27f6f'
@@ -66,8 +72,10 @@ def classify_general(entry, attributes=None):
     if mid in TREE_PARTS and behavior in (None,0,2):return 'tree'
     if mid in GROUND_IDS and behavior in (None,0):return 'ground'
     if mid==0xD and behavior in (None,2):return 'tall'
+    if mid==0x15 and behavior in (None,3):return 'long_grass'
     if mid in CLIFF_IDS and behavior in (None,0,0xC,0x38,0x39,0x3B,0x3E,0x3F):return 'cliff'
     if mid in POND_IDS and behavior in (None,0x10):return 'pond'
+    if mid in PUDDLE_IDS and behavior in (None,0x16):return 'puddle'
     if mid in (0xC4,0xCC) and behavior in (None,0x10):return 'water_decoration'
     if mid in (0x14E,0x14F) and behavior in (None,0x12):return 'deep'
     if mid in (0x170,0x171,0x178,0x179,0x180,0x181,0x188,0x189,0x18A,
@@ -265,13 +273,25 @@ def build_visual_bank(root,layout,requested_biomes=None):
             edges=biome in (TUNDRA,ASHLAND)
             for mid in range(512):
                 kind=classify_general(mid,pa)
-                if kind in ('tree','ground','tall') or (edges and kind in ('cliff','pond','sea_coast')):
+                if kind in ('tree','ground','tall','long_grass','puddle') or (edges and kind in ('cliff','pond','sea_coast')):
                     row[mid]=clone(mid,bank,edges)
         row[1]=styles[biome]['floor'];row[0xD]=styles[biome]['tall']
         for mid,variant in zip(TREE_IDS,styles[biome]['tree']):row[mid]=variant
         if biome==DESERT and ASHLAND in biome_palettes:
             for mid in sorted(TREE_PARTS):row[mid]=clone(mid,biome_palettes[ASHLAND])
+            row[0x15]=clone(0x15,biome_palettes[ASHLAND])
         remap.extend(row)
+    long_grass_roots=[0xFFFF]*7
+    if layout['secondary_tileset']=='gTileset_Fortree':
+        if any(hashlib.sha256((secondary/name).read_bytes()).hexdigest()!=sha for name,sha in FORTREE_ROOT_REVIEW.items()):
+            raise VisualError('Fortree long-grass silhouette assets require review')
+        root_refs=sm[8*8:9*8]
+        if len(root_refs)!=8 or sa[8]&255!=9 or any(v>>12!=2 for v in root_refs if v&1023):
+            raise VisualError('reviewed Fortree long-grass root changed')
+        for biome in range(7):
+            bank=biome_palettes.get(ASHLAND if biome==DESERT else biome)
+            long_grass_roots[biome]=0x208 if bank is None else append_meta(
+                [(v&0xFFF)|(bank<<12) if v>>12==2 else v for v in root_refs],sa[8])
     transitions=[];missing=0
     for a in range(7):
         for b in range(7):
@@ -295,7 +315,7 @@ def build_visual_bank(root,layout,requested_biomes=None):
             'metatiles':metatiles+[0]*(METATILE_CAPACITY*8-len(metatiles)),
             'attributes':attributes+[0]*(METATILE_CAPACITY-len(attributes)),
             'palettes':palettes,'tiles':[v for tile in tiles for v in tile]+[0]*((1024-len(tiles))*32),
-            'styles':styles,'transitions':transitions,'remap':remap,'paletteMask':palette_mask,'styleMask':own_mask,
+            'styles':styles,'transitions':transitions,'remap':remap,'longGrassRoots':long_grass_roots,'paletteMask':palette_mask,'styleMask':own_mask,
             'metatileCount':len(attributes),'tileCount':len(tiles),'original':original,
             'virtual':{'first':1024,'count':max(0,len(attributes)-1024),'appearanceOnly':True},
             'capacity':{'metatilesRemaining':METATILE_CAPACITY-len(attributes),'graphicsRemaining':1024-len(tiles),
@@ -323,6 +343,7 @@ def emit_visual_bank(lines,bank,symbol):
     data=bank['tiles'];emit('uint32_t',symbol+'Tiles',[int.from_bytes(bytes(data[i:i+4]),'little') for i in range(0,len(data),4)])
     emit('uint16_t',symbol+'Transitions',bank['transitions'])
     emit('uint16_t',symbol+'Remap',bank['remap'])
+    emit('uint16_t',symbol+'LongGrassRoots',bank['longGrassRoots'])
     lines.append(f'static const struct G2_VisualStyle {symbol}Styles[] = {{')
     for s in bank['styles']:
         lines.append('    {'+f'{s["floor"]},{s["tall"]},'+'{'+','.join(map(str,s['tree']))+'},'+str(s['pond'])+'},')
@@ -330,7 +351,7 @@ def emit_visual_bank(lines,bank,symbol):
     lines.append(f'static const struct G2_VisualBank {symbol} = '+'{'+','.join([
         symbol+'Metatiles',symbol+'Attributes',symbol+'Palettes','(const uint8_t *)'+symbol+'Tiles',
         symbol+'Styles',symbol+'Transitions',hex(bank['hash'])+'u',str(bank['metatileCount']),
-        str(bank['tileCount']),str(bank['paletteMask']),str(bank['styleMask']),symbol+'Remap'])+'};')
+        str(bank['tileCount']),str(bank['paletteMask']),str(bank['styleMask']),symbol+'Remap',symbol+'LongGrassRoots'])+'};')
     return symbol
 
 

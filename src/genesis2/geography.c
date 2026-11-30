@@ -1,5 +1,6 @@
 #include "genesis2/world.h"
 #include "genesis2/visuals.h"
+#include "genesis2/forest.h"
 
 int G2_GeographicCell(const struct G2_Map *m, uint32_t k)
 {
@@ -93,7 +94,12 @@ uint16_t G2_VisualCell(const struct G2_Map *m, const struct G2_Entry *e, uint32_
             return g->visual->remap ? g->visual->remap[(uint32_t)biome*512u+id] : id;
         }
     }
+    if (!e->plan.owner || !e->plan.owner[k])
+        id=G2_ForestVisualId(g->forest,m->native,e->tiles,m->width,m->height,k,id);
     if (!(g->visual->styleMask & (1u<<biome))) return id;
+    if (id==0x208u && g->visual->longGrassRoots
+        && g->visual->longGrassRoots[biome]!=G2_VISUAL_NO_METATILE)
+        return g->visual->longGrassRoots[biome];
     /* Only plain generated ground selects the biome floor. Native soil
      * edges (002), signs (003), flowers (004) and tree crowns (00E/00F)
      * need their complete original shape, even on protected event islands.

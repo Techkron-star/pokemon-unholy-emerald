@@ -16,6 +16,13 @@
 #include <string.h>
 
 static struct mCore *core;
+static uint16_t sMiragePoint[5];
+static int sHasMirage;
+static uint16_t ExpectedAppearance(const struct G2_Map *m,const struct G2_Entry *e,unsigned k)
+{
+    if(sHasMirage && m->mapId==sMiragePoint[0] && k%m->width==sMiragePoint[1] && k/m->width==sMiragePoint[2])return 3;
+    return e->appearance[k];
+}
 static uint32_t call(uint32_t fn)
 {
     const uint32_t stop=0x03007E00;
@@ -53,9 +60,9 @@ static void arguments(uint32_t a,uint32_t b,uint32_t c,uint32_t d,uint32_t e)
 int main(int argc,char **argv)
 {
     setvbuf(stdout,NULL,_IOLBF,0);
-    assert(argc==26);
-    uint32_t s[24];
-    for(unsigned i=0;i<24;++i)s[i]=(uint32_t)strtoul(argv[i+2],NULL,16);
+    assert(argc==27);
+    uint32_t s[25];
+    for(unsigned i=0;i<25;++i)s[i]=(uint32_t)strtoul(argv[i+2],NULL,16);
     /* stats,start,tick,apply,commit,load,save1ptr,save2ptr,save3ptr,
      * save1,save2,save3,mapHeader,backup,backupData,mapGroups,rng */
     core=GBACoreCreate(); assert(core && core->init(core));
@@ -91,11 +98,18 @@ int main(int argc,char **argv)
     }
     assert(read32(s[0]+32)==3 && read32(s[0]+4)==sizeof(sG2Maps)/sizeof(sG2Maps[0]));
     uint32_t seed=read32(s[0]);
+    arguments(0x0203F180,0,0,0,0);call(s[24]);
+    int32_t mirage=0;assert(core->readRegister(core,"r0",&mirage));sHasMirage=mirage!=0;
+    if(sHasMirage)for(unsigned j=0;j<5;++j)sMiragePoint[j]=core->busRead16(core,0x0203F180+j*2);
+
     call(s[4]);
     assert(read32(s[0]+48)==1); /* SDK committed cache, not a standard flash save. */
     uint32_t restoreCycles=call(s[5]);
     assert(read32(s[0])==seed && read32(s[0]+32)==3 && read32(s[0]+48)==2);
     assert(read32(s[0]+8)==0); /* No generation ticks on Continue. */
+    arguments(0x0203F180,0,0,0,0);call(s[24]);
+    assert(core->readRegister(core,"r0",&mirage) && (mirage!=0)==sHasMirage);
+    if(sHasMirage)for(unsigned j=0;j<5;++j)assert(sMiragePoint[j]==core->busRead16(core,0x0203F180+j*2));
     printf("PASS persistent cache: native SDK/DMA restore %.3f ms, zero generation ticks\n",restoreCycles*1000.0/16777216.0);
     while(read32(s[0]+32)==2) call(s[2]);
     uint32_t maxApply=0, changed=0,expectedHits=0,moduleTests=0;
@@ -174,7 +188,7 @@ int main(int argc,char **argv)
                         if(cell%31u)continue;
                         arguments(cell%m->width+7,cell/m->width+7,expectedEntry.tiles[cell]&G2_ID_MASK,0,0);call(s[21]);
                         int32_t visual=0;assert(core->readRegister(core,"r0",&visual));
-                        assert((uint16_t)visual==expectedEntry.appearance[cell]);
+                        assert((uint16_t)visual==ExpectedAppearance(m,&expectedEntry,cell));
                     }
                     if(kind==0)++solidReloads;else ++doorReloads;
                 }else{
@@ -210,7 +224,7 @@ int main(int argc,char **argv)
         for(unsigned k=0;k<(unsigned)m->width*m->height;k+=31) {
             arguments(k%m->width+7,k/m->width+7,expectedEntry.tiles[k]&1023u,0,0);call(s[21]);
             int32_t visual=0;assert(core->readRegister(core,"r0",&visual));
-            assert((uint16_t)visual==expectedEntry.appearance[k]);
+            assert((uint16_t)visual==ExpectedAppearance(m,&expectedEntry,k));
         }
         /* A script change survives a second publication. */
         uint32_t live=editedLive?editedLive:s[14]+2*(7*(m->width+15)+7);
@@ -228,7 +242,7 @@ int main(int argc,char **argv)
                 unsigned k=(oy+y)*m->width+ox+x;
                 arguments(ox+x+7,oy+y+7,expectedEntry.tiles[k]&G2_ID_MASK,0,0);call(s[21]);
                 int32_t visual=0;assert(core->readRegister(core,"r0",&visual));
-                assert((uint16_t)visual==expectedEntry.appearance[k]);
+                assert((uint16_t)visual==ExpectedAppearance(m,&expectedEntry,k));
             }
             native_grid(m,s[14]);core->busWrite16(core,live_cell(m,s[14],origin),0xFFFF);
             call(s[3]);++expectedHits;

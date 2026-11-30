@@ -8,6 +8,7 @@ may still render movement-equivalent climate appearances.
 """
 from functools import lru_cache
 import hashlib
+import json
 from pathlib import Path
 import re
 
@@ -18,6 +19,9 @@ COMMON_SHA = 'a2f2945392150ca11a68defacab2fb1ef13786a0cd2dab6c899c7536bead58d8'
 # Choreographies were reviewed in the checked source, not inferred from the
 # initial object radius. Changing either file requires reviewing that island.
 REVIEWS = {
+    'Route104': ('ec5bf776cc7ae88a6a7f9c33825fccdc37be7b173dfa65011efde980b6bf4155',
+                 'c33dec5fb55aa866e7694e6db7c59eb4f84c67aa8394b9f42b696f382c090595',
+                 ((10,49,19,56),(10,54,14,79))),
     'Route101': ('f2adde9c70125be3544e35cc7ac60a2c93aea57c4798ce0992496aeaa11dd5ad',
                  'dfe03125dde767699063b84c8401d85be93bb1f4a980589b0423b138df1a4427',
                  ((0,10,14,19),)),
@@ -149,7 +153,12 @@ def event_islands(root, name, meta, width, height):
     script_path = root/'data/maps'/name/'scripts.inc'
     script = script_path.read_text()
     lines = _lines(script)
-    locked,reasons = set(),[]
+    locked,reasons = transport_cells(root,name,meta,width,height)
+    review = REVIEWS.get(name)
+    review_valid = bool(review and
+        hashlib.sha256(script_path.read_bytes()).hexdigest() == review[0] and
+        hashlib.sha256((script_path.parent/'map.json').read_bytes()).hexdigest() == review[1] and
+        hashlib.sha256((root/'data/scripts/movement.inc').read_bytes()).hexdigest() == COMMON_SHA)
 
     def rectangle(x0,y0,x1,y1):
         locked.update(y*width+x for y in range(max(0,y0),min(height,y1+1))
@@ -176,7 +185,11 @@ def event_islands(root, name, meta, width, height):
         match = re.fullmatch(r'applymovement\s+(.+)',line)
         if match:
             args = [part.strip() for part in match[1].split(',')]
-            if len(args) != 2:
+            # One literal remote-actor call in the reviewed Briney boat
+            # choreography; never accept arbitrary third arguments.
+            known_remote = (name == 'Route104' and review_valid and args ==
+                ['LOCALID_ROUTE104_BOAT','Route104_Movement_SailToDewfordAfterDadCalls','MAP_ROUTE104'])
+            if len(args) != 2 and not known_remote:
                 reasons.append('dynamic or cross-map applymovement')
             else:
                 applies.append((args[0],args[1]))
@@ -193,7 +206,6 @@ def event_islands(root, name, meta, width, height):
             reasons.append(error)
         elif len(path) > 1:
             translated = True
-    review = REVIEWS.get(name)
     if review:
         script_sha,meta_sha,rects = review
         if (hashlib.sha256(script_path.read_bytes()).hexdigest() != script_sha
@@ -206,3 +218,96 @@ def event_islands(root, name, meta, width, height):
     elif translated:
         reasons.append('scripted displacement requires an island review for '+name)
     return locked,sorted(set(reasons))
+
+
+# These scripted transports move across live map connections, not via a warp.
+# Bind both directions, docks, connection offsets and dimensions to review.
+TRANSPORT_FILES = {
+    'asm/macros/movement.inc': MACROS_SHA,
+    'data/scripts/movement.inc': COMMON_SHA,
+    'data/maps/Route104/map.json': 'c33dec5fb55aa866e7694e6db7c59eb4f84c67aa8394b9f42b696f382c090595',
+    'data/maps/Route105/map.json': '3ffb516abcb3731e5019b73c7c786fa0012bfc4318be5a17b93c3482afc28925',
+    'data/maps/Route106/map.json': '3cb24f56b5570f4e93d4e9d6396779ec5343882d37d9b306e30c7207b2fbf94b',
+    'data/maps/DewfordTown/map.json': 'd67cd6444fc99fa8ffdbb733d88cbfd51dbd2a0f65d64454e8cea5404bf02aae',
+    'data/maps/Route107/map.json': '99d5c96b706a955d115b9c6bc24d5f2afb407eba100152511f659e426e648c23',
+    'data/maps/Route108/map.json': '9434cfb285a05b3541b527e913921befca1a0f60051e7026180407aff3bdfd30',
+    'data/maps/Route109/map.json': '292034d7e924b23c27a23b1d33df88ba255353b6311f9054cf06f73cd00cafaa',
+    'data/maps/Route104/scripts.inc': 'ec5bf776cc7ae88a6a7f9c33825fccdc37be7b173dfa65011efde980b6bf4155',
+    'data/maps/DewfordTown/scripts.inc': '49f8dcc44cb6a7309dea7486a9912f183b8e535ca65a2346ab301d55856f3bad',
+    'data/maps/Route109/scripts.inc': 'f22f628f1dc6143347f61dd78eb8be5e03ec052a88c3424fd24582301ddc0c7a',
+    'data/maps/Route104_MrBrineysHouse/scripts.inc': 'c99108701570a0950ab2794a9794fd84ec6d80e10011450debac3968055d56af',
+}
+TRANSPORT_DIMENSIONS = {'Route104':(40,80),'Route105':(40,80),'Route106':(80,20),
+                        'DewfordTown':(20,20),'Route107':(60,20),'Route108':(60,20),
+                        'Route109':(40,63)}
+
+def _transport_trace(maps,dimensions,start,path):
+    """Trace reviewed literal steps through exact connection intervals."""
+    symbols = {m['id']: name for name,m in maps.items()}
+    name,x,y = start
+    visited = [(name,x,y)]
+    for (ax,ay),(bx,by) in zip(path,path[1:]):
+        x += bx-ax; y += by-ay
+        w,h = dimensions[name]
+        if not (0 <= x < w and 0 <= y < h):
+            direction = 'left' if x < 0 else 'right' if x >= w else 'up' if y < 0 else 'down'
+            candidates = []
+            for connection in maps[name].get('connections') or []:
+                if connection['direction'] != direction: continue
+                target = symbols.get(connection['map'])
+                if target is None: continue
+                tw,th = dimensions[target];offset = connection['offset']
+                tx = x+tw if direction == 'left' else x-w if direction == 'right' else x-offset
+                ty = y+th if direction == 'up' else y-h if direction == 'down' else y-offset
+                if 0 <= tx < tw and 0 <= ty < th: candidates.append((target,tx,ty))
+            if len(candidates) != 1:
+                raise ValueError('ambiguous or missing Briney connection '+name+' '+direction)
+            name,x,y = candidates[0]
+        visited.append((name,x,y))
+    return visited
+
+def transport_cells(root,name,meta,width,height):
+    """Immutable Briney boat corridors, including ida/vuelta and both docks.
+
+    Returns reasons to disable geometry if any reviewed dependency changes.
+    The check intentionally runs per extraction rather than caching hashes:
+    a changed connection must not retain stale authority in a long process.
+    """
+    if name not in TRANSPORT_DIMENSIONS: return set(),[]
+    root = Path(root)
+    for filename,digest in TRANSPORT_FILES.items():
+        path = root/filename
+        if not path.exists() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            return set(),['Briney transport review changed: '+filename]
+    layouts = {l['id']:l for l in json.loads((root/'data/layouts/layouts.json').read_text())['layouts']}
+    maps = {n:json.loads((root/'data/maps'/n/'map.json').read_text()) for n in TRANSPORT_DIMENSIONS}
+    if meta != maps[name] or (width,height) != TRANSPORT_DIMENSIONS[name]:
+        return set(),['Briney transport input changed: '+name]
+    for n,m in maps.items():
+        l = layouts.get(m['layout'],{})
+        if (l.get('width'),l.get('height')) != TRANSPORT_DIMENSIONS[n]:
+            return set(),['Briney transport dimensions changed: '+n]
+    specs = [('Route104','Route104_Movement_SailToDewford',('Route104',12,54),('DewfordTown',12,8)),
+             ('DewfordTown','DewfordTown_Movement_SailToPetalburg',('DewfordTown',12,8),('Route104',12,54)),
+             ('DewfordTown','DewfordTown_Movement_SailToSlateport',('DewfordTown',12,8),('Route109',21,26)),
+             ('Route109','Route109_Movement_SailToDewford',('Route109',21,26),('DewfordTown',12,8))]
+    points = []
+    try:
+        for source,label,start,end in specs:
+            labels = _labels((root/'data/maps'/source/'scripts.inc').read_text())
+            path,error = movement_path(label,labels)
+            if error: raise ValueError(error)
+            visited = _transport_trace(maps,TRANSPORT_DIMENSIONS,start,path)
+            if visited[-1] != end: raise ValueError('Briney transport endpoint changed: '+label)
+            points.extend(visited)
+    except ValueError as error:
+        return set(),[str(error)]
+    locked = set()
+    for map_name,x,y in points:
+        if map_name == name:
+            locked.update(yy*width+xx for yy in range(max(0,y-2),min(height,y+3))
+                          for xx in range(max(0,x-2),min(width,x+3)))
+    # House exit, embarkation and rival's staging include land beside the dock.
+    if name == 'Route104':
+        locked.update(yy*width+xx for yy in range(49,57) for xx in range(10,20))
+    return locked,[]

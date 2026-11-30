@@ -1,5 +1,6 @@
 #include "genesis2/world.h"
 #include "genesis2/visuals.h"
+#include "genesis2/forest.h"
 #include "genesis2/assets.generated.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,7 +15,7 @@ static uint16_t sNativeAttributes[512];
     fprintf(stderr,"geography seed=%u map=%u cell=%u line=%u: %s\n", \
             sSeed,sMap,sCell,(unsigned)__LINE__,#expr); abort(); } } while (0)
 
-struct Counts { unsigned opened, blocked, modules, domains, ports; };
+struct Counts { unsigned opened, blocked, modules, domains, ports, puddles, islands, lakes; };
 
 static void VerifyNativeDecorations(void)
 {
@@ -25,6 +26,9 @@ static void VerifyNativeDecorations(void)
     for(unsigned i=0;i<sizeof(sG2Maps)/sizeof(sG2Maps[0]);++i){
         const struct G2_Map *m=&sG2Maps[i];
         const struct G2_VisualBank *bank=m->geography->visual;
+        struct G2_Map sample=*m;
+        struct G2_Geography geography=*m->geography;
+        geography.forest=NULL;sample.geography=&geography;
         struct G2_Entry e={0};
         uint16_t tile;
         uint8_t biome;
@@ -33,9 +37,9 @@ static void VerifyNativeDecorations(void)
         for(biome=0;biome<G2_BIOME_COUNT;++biome)
             for(unsigned j=0;j<sizeof(ids)/sizeof(ids[0]);++j){
                 tile=(uint16_t)(0x3C00u|ids[j]);
-                CHECK(G2_VisualCell(m,&e,0)==bank->remap[(unsigned)biome*512u+ids[j]]);
+                CHECK(G2_VisualCell(&sample,&e,0)==bank->remap[(unsigned)biome*512u+ids[j]]);
                 CHECK(tile==(uint16_t)(0x3C00u|ids[j]));
-                if(ids[j]==3 || ids[j]==4)CHECK(G2_VisualCell(m,&e,0)==ids[j]);
+                if(ids[j]==3 || ids[j]==4)CHECK(G2_VisualCell(&sample,&e,0)==ids[j]);
             }
     }
 }
@@ -135,7 +139,7 @@ static struct Counts Verify(const struct G2_Map *m,const struct G2_Entry *e)
     unsigned *domain=calloc(n,sizeof(*domain)),*queue=malloc(n*sizeof(*queue));
     unsigned *ownerCounts=calloc(n,sizeof(*ownerCounts));
     unsigned char *visited=calloc(n,1),*ports=calloc(n,1);
-    struct Counts result={0,0,0,0,0};
+    struct Counts result={0};
     CHECK(domain && queue && ownerCounts && visited && ports && g);
     CHECK(e->phase==G2_READY);
     CHECK((uintptr_t)e->tiles%2u==0);
@@ -145,9 +149,20 @@ static struct Counts Verify(const struct G2_Map *m,const struct G2_Entry *e)
         uint16_t old=m->native[k],now=e->tiles[k];
         unsigned owner=e->plan.owner?e->plan.owner[k]:0;
         sCell=k;
-        if((old&G2_ID_MASK)==0xEu || (old&G2_ID_MASK)==0xFu)CHECK(!Editable(m,k));
         unsigned role=ForestRole(old);
-        if(role){
+        if(g->forest){
+            unsigned part=g->forest[k];
+            if(part==G2_FOREST_BIG_TOP_LEFT){
+                CHECK(k+m->width+1u<n && k%m->width+1u<m->width);
+                CHECK(Editable(m,k)==Editable(m,k+1u));
+                CHECK(Editable(m,k)==Editable(m,k+m->width));
+                CHECK(Editable(m,k)==Editable(m,k+m->width+1u));
+            }
+            if(part==G2_FOREST_BIG_CROWN_LEFT || part==G2_FOREST_BIG_CROWN_RIGHT || part==G2_FOREST_SMALL_CROWN){
+                CHECK(k+m->width<n);
+                CHECK(Editable(m,k)==Editable(m,k+m->width));
+            }
+        }else if(role){
             if(k%m->width+1u<m->width && !(role&1u)
                 && ForestRole(m->native[k+1u])==role+1u)
                 CHECK(Editable(m,k)==Editable(m,k+1u));
@@ -215,7 +230,7 @@ static struct Counts Verify(const struct G2_Map *m,const struct G2_Entry *e)
             int j=Neighbor(m,k,d);
             if((j<0 && Passable(m->native[k]))
                 || (j>=0 && !g->regions[j] && Passable(m->native[j])
-                    && g->media[k]==g->media[j]))ports[k]=1;
+                    && (g->media[j]==G2_MEDIUM_NONE || g->media[k]==g->media[j])))ports[k]=1;
         }
         result.ports+=ports[k]!=0;
     }
@@ -274,10 +289,17 @@ static struct Counts Verify(const struct G2_Map *m,const struct G2_Entry *e)
                 CHECK(Passable(e->tiles[k])==(y==0));
                 CHECK((e->tiles[k]>>12)==g->elevations[k]);
             }
+            if(module->kind==G2_MODULE_PUDDLE){
+                CHECK(Passable(e->tiles[k]) && !Water(e->tiles[k]));
+                CHECK((e->tiles[k]>>12)==g->elevations[k]);
+            }
             if(module->kind==G2_MODULE_POND && !Water(e->tiles[k]))
                 CHECK((e->tiles[k]>>12)==g->elevations[k]);
         }
         ++result.modules;
+        result.puddles+=module->kind==G2_MODULE_PUDDLE;
+        result.islands+=module->kind==G2_MODULE_ISLAND;
+        result.lakes+=module->kind==G2_MODULE_POND;
     }
     result.domains=domainCount;
     free(domain);free(queue);free(ownerCounts);free(visited);free(ports);
@@ -299,7 +321,7 @@ int main(int argc,char **argv)
     void *storage=malloc(bytes);
     unsigned *firstHash=calloc(count,sizeof(*firstHash));
     unsigned char *different=calloc(count,1);
-    struct Counts total={0,0,0,0,0};
+    struct Counts total={0};
     unsigned fallback=0,changedRoutes=0;
     CHECK(seeds>0 && seeds<=1000 && count>30 && bytes && entries && storage && firstHash && different);
     for(sSeed=0;sSeed<seeds;++sSeed){
@@ -318,6 +340,7 @@ int main(int argc,char **argv)
             observed=Verify(m,&entries[i]);
             total.opened+=observed.opened;total.blocked+=observed.blocked;
             total.modules+=observed.modules;total.domains+=observed.domains;total.ports+=observed.ports;
+            total.puddles+=observed.puddles;total.islands+=observed.islands;total.lakes+=observed.lakes;
             fallback+=entries[i].plan.fallback!=0;
             hash=GeometryHash(m,&entries[i]);
             if(!sSeed)firstHash[i]=hash;
@@ -329,8 +352,11 @@ int main(int argc,char **argv)
         if(sG2Maps[i].mapId>=16u && sG2Maps[i].mapId<=49u && different[i])++changedRoutes;
     if(seeds>1u){CHECK(total.opened>1000u);CHECK(total.modules>20u);CHECK(changedRoutes>=5u);}
     CHECK(!fallback);
+    if(seeds>=100u){CHECK(total.puddles>100u);CHECK(total.islands>20u);CHECK(total.lakes>20u);}
     printf("Genesis geography: %u seeds x %u maps; %u opened forest/deep cells, %u complete modules, %u checked domains, %u ports; %u routes with different collision geometry\n",
            seeds,count,total.opened,total.modules,total.domains,total.ports,changedRoutes);
+    printf("Water composition: %u walkable puddles, %u islands, %u lakes; native ports and protected cells retained\n",
+           total.puddles,total.islands,total.lakes);
     free(entries);free(storage);free(firstHash);free(different);
     return 0;
 }

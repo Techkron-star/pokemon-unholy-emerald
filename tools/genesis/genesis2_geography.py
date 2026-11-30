@@ -8,11 +8,14 @@ from collections import deque
 import re
 from genesis_bake import load_words
 from genesis2_event_islands import event_islands
+from genesis2_forest_regions import forest_regions, SMALL_BODIES
+from genesis2_progression import component_signatures, refine_regions
+from genesis2_visuals import tileset_folder
 
 LAND, SEA, DEEP, CAVE = 1, 2, 3, 4
 # Reviewed General nature. In particular 1DB is a gym door, not a tree.
 TREES = {0x1D4,0x1D5,0x1D6,0x1D7,0x1DC,0x1DD,0x1DE,0x1DF,
-         0x1E3,0x1E4,0x1E5,0x1E6,0x1E7}
+         0x1E4,0x1E5,0x1E6,0x1E7} | SMALL_BODIES
 FLOORS = {0x001,0x002,0x003,0x004,0x00D,0x00E,0x00F,0x119,0x121,0x129,
           0x1C6,0x1C7,0x1CE,0x1CF,0x1D0,0x1D1,0x1D2,0x1D8,0x1D9,0x1DA,
           0x1E0,0x1E1,0x1E2}
@@ -76,10 +79,12 @@ def extract_envelope(root,name,meta,layout,words):
     cave=meta.get('map_type')=='MAP_TYPE_UNDERGROUND' and name!='PetalburgWoods'
     if cave:return None
     attrs=load_words(root/'data/tilesets/primary/general/metatile_attributes.bin')
+    attrs=tuple(attrs)+tuple(load_words(tileset_folder(root,layout['secondary_tileset'])/'metatile_attributes.bin'))
+    long_grass=layout['secondary_tileset']=='gTileset_Fortree'
     secondary=layout['secondary_tileset']=='gTileset_Underwater'
     # Unreviewed secondary terrain is protected, including bridges/buildings.
     floor={k for k,v in enumerate(words) if not v&0xC00 and (
-        (not deep and v&1023 in FLOORS and v>>12 in (0,3,4)) or
+        (not deep and (v&1023 in FLOORS or (long_grass and v&1023 in (0x15,0x208))) and v>>12 in (0,3,4)) or
         (not deep and v&1023<512 and attrs[v&1023]&255 in (0x10,0x15) and v>>12==1) or
         (deep and secondary and v&1023 in (0x281,0x2A9) and v>>12==3))}
     medium=[0]*n; elevations=[v>>12 for v in words]
@@ -101,10 +106,7 @@ def extract_envelope(root,name,meta,layout,words):
                     regions[b]=component;q.append(b)
     # Immutable authored islands include physical area for actors, arrival,
     # triggers and scripted tile mutations, not only the trigger coordinate.
-    # Small forest bodies (016/017/0C6/0C7) are never editable. Preserve
-    # their passable 00E/00F crowns too, while retaining LAND metadata so
-    # approaches to them remain real movement ports rather than voids.
-    locked={k for k,v in enumerate(words) if v&1023 in (0x00E,0x00F)}
+    locked=set()
     def lock(x,y,rx,ry=None):
         ry=rx if ry is None else ry
         locked.update(b*w+a for b in range(max(0,y-ry),min(h,y+ry+1)) for a in range(max(0,x-rx),min(w,x+rx+1)))
@@ -125,9 +127,11 @@ def extract_envelope(root,name,meta,layout,words):
     # bridge) and their approach/landing must retain their exact surroundings.
     for k,v in enumerate(words):
         tid=v&1023
-        if tid<512 and attrs[tid]&255 not in (0,2,0x10,0x15):
+        if tid<512 and attrs[tid]&255 not in (0,2,0x10,0x15) and not (long_grass and tid==0x15):
             lock(k%w,k//w,2)
-    forest=forest_footprints(words,w,h) if not deep else []
+    forest_info=forest_regions(words,w,h,long_grass=long_grass)
+    forest=forest_info.footprints if not deep else []
+    locked.update(forest_info.reserved)
     for group in forest:
         if group&locked or any(k%w in (0,w-1) or k//w in (0,h-1) for k in group):locked.update(group)
     # Geometry may expand into neutral original forest, never roofs or cliffs.
@@ -149,6 +153,9 @@ def extract_envelope(root,name,meta,layout,words):
         for k in obstacles:
             if regions[k] and any(regions[j] and regions[j]!=regions[k] for j in neighbors(k)):
                 regions[k]=0;medium[k]=0
+    # Preserve the finite story/HM partitions as well as native elevations.
+    # In particular, opening a forest cannot go around Aqua or a Cut gate.
+    regions=refine_regions(regions,component_signatures(root,name,meta,layout,words),w,h)
     editable=bytearray((n+7)//8)
     for k in range(n):
         x,y=k%w,k//w
@@ -173,5 +180,5 @@ def extract_envelope(root,name,meta,layout,words):
     # Its sparse native trees all touch protected slope/HM art. Keep the
     # reviewed Jagged Pass climate/fauna/appearance, with no physical edits.
     if not any(editable) and not event_reasons and name!='JaggedPass':return None
-    return dict(eventReasons=event_reasons,regions=regions,media=medium,elevations=elevations,editable=list(editable),
+    return dict(eventReasons=event_reasons,regions=regions,media=medium,elevations=elevations,editable=list(editable),forest=forest_info.parts,
                 progression=progression(name),flags=(1 if city else 4 if deep else 8 if meta.get('map_type')=='MAP_TYPE_OCEAN_ROUTE' else 0))

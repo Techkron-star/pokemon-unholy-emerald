@@ -28,12 +28,12 @@ names = ['gGenesis2Stats','G2_StartNewGame','G2_RuntimeTick','G2_ApplyCurrentMap
          'G2_CommitNewGame','G2_LoadWorld','gSaveBlock1Ptr','gSaveBlock2Ptr','gSaveBlock3Ptr',
          'gSaveblock1','gSaveblock2','gSaveblock3','gMapHeader','gBackupMapLayout',
          'sBackupMapData','gMapGroups','gRngValue','G2_PrepareSavedView',
-         'G2_ShouldRestoreSavedCell','G2_ReconcileCurrentModules','G2_GetHabitat','G2_VisualMetatileAt','G2_MapSourceForLoad','G2_StorePreparedCache']
+         'G2_ShouldRestoreSavedCell','G2_ReconcileCurrentModules','G2_GetHabitat','G2_VisualMetatileAt','G2_MapSourceForLoad','G2_StorePreparedCache','G2_GetMirageEntrance']
 with tempfile.TemporaryDirectory() as td:
     binary = Path(td)/'genesis2-arm-test'
     subprocess.run(['cc','-O2','-std=c11',*defs,'-iquote','include',
                     '-I'+str(source/'include'),'-I'+str(build/'include'),
-                    'src/genesis2/world.c','src/genesis2/topology.c','src/genesis2/geography.c','src/genesis2/climate.c','src/genesis2/atlas.c','src/genesis2/cache.c','tools/genesis/genesis2_arm_test.c',
+                    'src/genesis2/forest.c','src/genesis2/world.c','src/genesis2/topology.c','src/genesis2/geography.c','src/genesis2/climate.c','src/genesis2/atlas.c','src/genesis2/cache.c','tools/genesis/genesis2_arm_test.c',
                     '-L'+str(build),'-Wl,-rpath,'+str(build),'-l:'+a.core.name,
                     '-o',str(binary)],check=True)
     subprocess.run([str(binary),str(a.rom),*[symbols[n] for n in names]],check=True)

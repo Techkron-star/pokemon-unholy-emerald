@@ -9345,6 +9345,28 @@
       "border_filepath": "data/layouts/TelluricCave/border.bin",
       "blockdata_filepath": "data/layouts/TelluricCave/map.bin",
       "layout_version": "emerald"
+    },
+    {
+      "id": "LAYOUT_GENESIS_MIRAGE_APPROACH",
+      "name": "GenesisMirageApproach_Layout",
+      "width": 40,
+      "height": 80,
+      "primary_tileset": "gTileset_General",
+      "secondary_tileset": "gTileset_Mauville",
+      "border_filepath": "data/layouts/GenesisMirageApproach/border.bin",
+      "blockdata_filepath": "data/layouts/GenesisMirageApproach/map.bin",
+      "layout_version": "emerald"
+    },
+    {
+      "id": "LAYOUT_GENESIS_MIRAGE_APPROACH_NO_TOWER",
+      "name": "GenesisMirageApproachNoTower_Layout",
+      "width": 40,
+      "height": 80,
+      "primary_tileset": "gTileset_General",
+      "secondary_tileset": "gTileset_Mauville",
+      "border_filepath": "data/layouts/GenesisMirageApproachNoTower/border.bin",
+      "blockdata_filepath": "data/layouts/GenesisMirageApproachNoTower/map.bin",
+      "layout_version": "emerald"
     }
   ]
 }

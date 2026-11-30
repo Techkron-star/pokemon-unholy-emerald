@@ -1,5 +1,6 @@
 #include "genesis2/world.h"
 #include "genesis2/visuals.h"
+#include "genesis2/forest.h"
 
 #define G2_DONE_NODE UINT16_C(0xFFFE)
 
@@ -93,7 +94,7 @@ static int ModuleValid(const struct G2_Module *m)
     static const uint16_t tree[] = {0x31CEu,0x31CFu,0x35D6u,0x35D7u,0x35E6u,0x35E7u};
     uint32_t i, n = (uint32_t)m->width * m->height;
     if (!m->width || !m->height || n < 4 || n > G2_MODULE_MAX_CELLS
-        || m->kind < G2_MODULE_TREE || m->kind > G2_MODULE_ISLAND) return 0;
+        || m->kind < G2_MODULE_TREE || m->kind > G2_MODULE_PUDDLE) return 0;
     if (m->kind == G2_MODULE_TREE && (m->width != 2u || m->height != 3u)) return 0;
     for (i = 0; i < n; ++i)
     {
@@ -103,6 +104,14 @@ static int ModuleValid(const struct G2_Module *m)
         if ((m->kind == G2_MODULE_POND || m->kind == G2_MODULE_ISLAND)
             && ((v & G2_COLLISION_MASK) || ((v>>12)!=1u && (v>>12)!=3u))) return 0;
         if (m->kind == G2_MODULE_TREE && v != tree[i]) return 0;
+        if (m->kind == G2_MODULE_PUDDLE)
+        {
+            uint16_t id = v & G2_ID_MASK;
+            if ((v & 0xFC00u) != 0x3000u || (id != G2_GRASS
+                && id != 0xC8u && id != 0xC9u && id != 0xCAu
+                && id != 0xD0u && id != 0xD1u && id != 0xD2u
+                && id != 0xD8u && id != 0xD9u && id != 0xDAu)) return 0;
+        }
         if (m->kind == G2_MODULE_CLEARING && (v & (G2_ID_MASK | G2_COLLISION_MASK)) != G2_GRASS) return 0;
     }
     return 1;
@@ -130,10 +139,15 @@ static int CanPlace(const struct G2_Map *m, const struct G2_Entry *e,
     uint32_t x = origin % m->width, y = origin / m->width, dx, dy;
     if (!m->geography && module->kind>G2_MODULE_CLEARING) return 0;
     if (m->geography && module->kind == G2_MODULE_CLEARING) return 0;
+    if (m->geography && module->kind == G2_MODULE_PUDDLE)
+    {
+        uint8_t biome=G2_CellBiome(m,e,e->seed,origin);
+        if (biome==G2_BIOME_DESERT || biome==G2_BIOME_TUNDRA || biome==G2_BIOME_ASHLAND) return 0;
+    }
     if (m->geography && m->geography->media[origin]!=(module->kind==G2_MODULE_ISLAND ? G2_MEDIUM_SEA : G2_MEDIUM_LAND)) return 0;
     /* Validate the immutable recipe once in MODULE_CHECK before READY. Here
      * only its bounded header is needed; no candidate ever publishes early. */
-    if (!module->width || !module->height || module->kind<G2_MODULE_TREE || module->kind>G2_MODULE_ISLAND
+    if (!module->width || !module->height || module->kind<G2_MODULE_TREE || module->kind>G2_MODULE_PUDDLE
         || (uint32_t)module->width*module->height>G2_MODULE_MAX_CELLS
         || x + module->width > m->width
         || y + module->height > m->height) return 0;
@@ -144,13 +158,19 @@ static int CanPlace(const struct G2_Map *m, const struct G2_Entry *e,
             if (!(e->plan.flags[k] & G2_SOFT) || e->plan.owner[k] || k == e->encounterAnchor
                 || !G2_SameDomain(m,origin,k)) return 0;
             if (m->geography && m->geography->media[k] != (module->kind==G2_MODULE_ISLAND ? G2_MEDIUM_SEA : G2_MEDIUM_LAND)) return 0;
-            if (m->geography && (module->kind==G2_MODULE_POND || module->kind==G2_MODULE_TREE)
+            if (m->geography && (module->kind==G2_MODULE_POND || module->kind==G2_MODULE_TREE || module->kind==G2_MODULE_PUDDLE)
                 && m->geography->elevations[k]!=3u) return 0;
             /* This catalog has a grass base. A dry/sandy biome needs its own
              * reviewed art, not a green-backed tree stamped onto sand. */
-            if (module->kind!=G2_MODULE_ISLAND && (m->geography ? !G2_GroundValue(m,k,e->tiles[k])
-                : ((e->tiles[k] & G2_ID_MASK) != G2_GRASS && (e->tiles[k] & G2_ID_MASK) != G2_TALL))) return 0;
-            if (module->kind != G2_MODULE_CLEARING
+            if (module->kind!=G2_MODULE_ISLAND)
+            {
+                uint16_t value=e->tiles[k],id=value&G2_ID_MASK;
+                /* Geography renders physical ground IDs, never appearance
+                 * aliases. SOFT has already checked the immutable envelope. */
+                if ((value&G2_COLLISION_MASK) || (id!=G2_GRASS && id!=G2_TALL
+                    && (!m->geography || id!=G2_SAND))) return 0;
+            }
+            if (module->kind != G2_MODULE_CLEARING && module->kind != G2_MODULE_PUDDLE
                 && (e->plan.flags[k] & (G2_PORT | G2_CORRIDOR))) return 0;
         }
     /* Include retained native crowns in the clearance, not just other new
@@ -159,7 +179,10 @@ static int CanPlace(const struct G2_Map *m, const struct G2_Entry *e,
         for (dx = x ? x - 1u : 0; dx <= x + module->width && dx < m->width; ++dx)
         {
             uint32_t k = dy * m->width + dx;
-            if (e->plan.owner[k] || NativeTree(e->tiles[k])) return 0;
+            if (e->plan.owner[k] || NativeTree(e->tiles[k])
+                || (m->geography && m->geography->forest
+                    && (m->geography->forest[k]==G2_FOREST_LONG_GRASS || m->geography->forest[k]==G2_FOREST_LONG_GRASS_ROOT)
+                    && ((e->tiles[k]&G2_ID_MASK)==0x15u || (e->tiles[k]&G2_ID_MASK)==0x208u))) return 0;
         }
     return 1;
 }
@@ -189,7 +212,8 @@ int G2_ModuleCellValid(const struct G2_Map *m, const struct G2_Entry *e,
     return ModuleValid(module) && Soft(m,k) && x >= ox && y >= oy
         && x - ox < module->width && y - oy < module->height
         && value == ModuleValue(m,e,p,module,(y - oy) * module->width + x - ox)
-        && (module->kind == G2_MODULE_CLEARING || !(e->plan.flags[k] & (G2_PORT | G2_CORRIDOR)));
+        && (module->kind == G2_MODULE_CLEARING || module->kind == G2_MODULE_PUDDLE
+            || !(e->plan.flags[k] & (G2_PORT | G2_CORRIDOR)));
 }
 
 static int Passable(const struct G2_Map *m,const struct G2_Entry *e,uint32_t k)
@@ -224,7 +248,8 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
                 uint16_t j = Neighbor(m,s,k,d);
                 if ((j == G2_NO_NODE && !(m->native[k]&G2_COLLISION_MASK))
                     || (j != G2_NO_NODE && !Soft(m,j) && !(m->native[j]&G2_COLLISION_MASK)
-                        && (!m->geography || m->geography->media[j] == m->geography->media[k])))
+                        && (!m->geography || m->geography->media[j] == G2_MEDIUM_NONE
+                            || m->geography->media[j] == m->geography->media[k])))
                     flags |= G2_PORT;
             }
         }
@@ -393,10 +418,12 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
         {
             static const uint8_t trees[G2_BIOME_COUNT]={90,220,245,18,60,150,35};
             static const uint8_t ponds[G2_BIOME_COUNT]={45,80,150,4,50,230,10};
+            static const uint8_t puddles[G2_BIOME_COUNT]={45,140,200,0,0,220,0};
             uint8_t biome=G2_CellBiome(m,e,w->seed,k);
             threshold=module->kind==G2_MODULE_TREE ? trees[biome]
                 : module->kind==G2_MODULE_POND ? ponds[biome]
-                : module->kind==G2_MODULE_ISLAND ? 28u : threshold;
+                : module->kind==G2_MODULE_PUDDLE ? puddles[biome]
+                : module->kind==G2_MODULE_ISLAND ? 64u : threshold;
         }
         if (module && (hash & 255u) < threshold)
         {
@@ -475,7 +502,8 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
                     uint32_t target = (place->origin / m->width + dy) * m->width + place->origin % m->width + dx;
                     if (p->owner[target] != k + 1u || !(p->flags[target] & G2_MODULE)
                         || !Soft(m,target) || !G2_SameDomain(m,place->origin,target)
-                        || (module->kind!=G2_MODULE_CLEARING && (p->flags[target]&(G2_PORT|G2_CORRIDOR)))
+                        || (module->kind!=G2_MODULE_CLEARING && module->kind!=G2_MODULE_PUDDLE
+                            && (p->flags[target]&(G2_PORT|G2_CORRIDOR)))
                         || e->tiles[target]!=ModuleValue(m,e,place,module,dy*module->width+dx))
                     { e->phase = G2_FAILED; return; }
                 }
@@ -492,7 +520,7 @@ void G2_PlanStep(struct G2_World *w, struct G2_Entry *e, const struct G2_Map *m)
                           + place->origin % m->width + k % module->width;
         e->tiles[target] = m->geography ? G2_GroundCell(m,e,w->seed,target,0) : G2_RenderCell(m,w->seed,target);
         if ((p->flags[target] & G2_CORRIDOR) && (e->tiles[target] & G2_ID_MASK) != G2_SAND)
-            e->tiles[target] = (uint16_t)((m->native[target] & 0xFC00u) | G2_GRASS);
+            e->tiles[target] = (uint16_t)((e->tiles[target] & 0xFC00u) | G2_GRASS);
         p->owner[target] = 0; p->flags[target] &= (uint8_t)~G2_MODULE;
         if (++s->cursor == (uint32_t)module->width * module->height)
         { --p->placementCount; ++p->removedModules; s->cursor = 0; e->phase = G2_PLAN_NAV_INIT; }

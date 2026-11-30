@@ -4,7 +4,8 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
-from genesis2_event_islands import REVIEWS,event_islands,movement_path,_labels
+from genesis2_event_islands import (REVIEWS, TRANSPORT_FILES, TRANSPORT_DIMENSIONS,
+    event_islands, transport_cells, movement_path, _labels, _transport_trace)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -16,7 +17,8 @@ class EventIslandsTest(unittest.TestCase):
         return meta,next(l for l in layouts if l['id']==meta['layout'])
 
     def test_reviewed_scenes_include_chained_departures(self):
-        points = {'Route101': [(0,15),(6,18),(10,19)],
+        points = {'Route104': [(13,51),(12,54),(12,79),(17,53)],
+                  'Route101': [(0,15),(6,18),(10,19)],
                   'Route103': [(9,8),(9,9),(9,10)],
                   'PetalburgWoods': [(26,16),(27,24),(26,24)],
                   'Route118': [(54,10),(44,9)],
@@ -31,6 +33,52 @@ class EventIslandsTest(unittest.TestCase):
             self.assertLess(len(locked),layout['width']*layout['height'])
             for x,y in points[name]:
                 self.assertIn(y*layout['width']+x,locked,name)
+
+    def test_boat_corridors_cover_every_crossed_map_and_keep_room(self):
+        for name,(w,h) in TRANSPORT_DIMENSIONS.items():
+            meta,_ = self.layout(name)
+            locked,reasons = transport_cells(ROOT,name,meta,w,h)
+            self.assertFalse(reasons,(name,reasons))
+            self.assertGreater(len(locked), 30)
+            self.assertLess(len(locked), w*h//2)
+        for name,point in {'Route104':(12,79),'Route105':(22,61),
+                           'Route106':(72,19),'Route107':(20,8),
+                           'Route108':(20,8),'Route109':(21,26)}.items():
+            meta,layout = self.layout(name);w,h=layout['width'],layout['height']
+            cells,reasons = transport_cells(ROOT,name,meta,w,h)
+            self.assertFalse(reasons)
+            self.assertIn(point[1]*w+point[0],cells,name)
+
+    def test_boat_before_and_after_call_equal_unsplit_journey(self):
+        labels = _labels((ROOT/'data/maps/Route104/scripts.inc').read_text())
+        before,error = movement_path('Route104_Movement_SailToDewfordBeforeDadCalls',labels)
+        self.assertIsNone(error)
+        after,error = movement_path('Route104_Movement_SailToDewfordAfterDadCalls',labels)
+        self.assertIsNone(error)
+        full,error = movement_path('Route104_Movement_SailToDewford',labels)
+        self.assertIsNone(error)
+        joined=before+[(before[-1][0]+x,before[-1][1]+y) for x,y in after[1:]]
+        self.assertEqual(joined,full)
+
+    def test_changed_transport_connection_and_remote_map_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for source in [*TRANSPORT_FILES,'data/layouts/layouts.json']:
+                dest=root/source;dest.parent.mkdir(parents=True,exist_ok=True)
+                shutil.copy2(ROOT/source,dest)
+            meta,layout=self.layout('Route104')
+            path=root/'data/maps/Route105/map.json'
+            data=json.loads(path.read_text());data['connections'][1]['offset'] += 1
+            path.write_text(json.dumps(data))
+            _,reasons=event_islands(root,'Route104',meta,layout['width'],layout['height'])
+            self.assertTrue(any('Briney transport review changed' in r for r in reasons))
+            shutil.copy2(ROOT/'data/maps/Route105/map.json',path)
+            path=root/'data/maps/Route104/scripts.inc'
+            path.write_text(path.read_text().replace(
+                'Route104_Movement_SailToDewfordAfterDadCalls, MAP_ROUTE104',
+                'Route104_Movement_SailToDewfordAfterDadCalls, VAR_0x8000'))
+            _,reasons=event_islands(root,'Route104',meta,layout['width'],layout['height'])
+            self.assertIn('dynamic or cross-map applymovement',reasons)
 
     def test_rival_chain_tracks_jump_and_final_position(self):
         labels = _labels((ROOT/'data/maps/Route103/scripts.inc').read_text())

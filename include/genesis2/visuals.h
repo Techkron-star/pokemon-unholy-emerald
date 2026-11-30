@@ -33,5 +33,8 @@ struct G2_VisualBank {
     /* [biome][original General metatile], flattened 7x512. Appearance only;
      * original movement, collision, elevation and events remain unchanged. */
     const uint16_t *remap;
+    /* Fortree's secondary long-grass fringe, one appearance ID per biome.
+     * Other secondary banks use G2_VISUAL_NO_METATILE for this alias. */
+    const uint16_t *longGrassRoots;
 };
 #endif

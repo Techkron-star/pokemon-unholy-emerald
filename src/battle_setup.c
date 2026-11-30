@@ -54,6 +54,7 @@
 #include "trainer_pools.h"
 #include "trainer_see.h"
 #include "trainer_util.h"
+#include "genesis2/trainers.h"
 #include "tv.h"
 #include "overworld.h"
 #include "vs_seeker.h"
@@ -2779,11 +2780,14 @@ static void ScaleGymRematchMonToBadgeCap(struct Pokemon *mon, u8 level)
     SetMonData(mon, MON_DATA_HP, &fullHp);
 }
 
-void CreateNPCTrainerPartyFromTrainer(struct Pokemon *party, const struct Trainer *trainer)
+static void CreateNPCTrainerPartyFromTrainerForId(struct Pokemon *party, const struct Trainer *trainer, u16 trainerId)
 {
     s32 i;
     u8 monsCount;
     u8 badgeRematchCap = 0;
+    struct G2_TrainerContext ecology;
+    bool8 useEcology = party != gParties[B_TRAINER_PLAYER]
+        && G2Trainers_Begin(&ecology, trainerId, trainer->trainerClass);
 
     // Keep the initial gym encounter untouched. Only explicit rematches are
     // normalized, and every member is scaled to the same badge ceiling.
@@ -2810,18 +2814,28 @@ void CreateNPCTrainerPartyFromTrainer(struct Pokemon *party, const struct Traine
     for (i = 0; i < monsCount; i++)
     {
         u32 monIndex = monIndices[i];
-        GenerateMonFromTrainerMon(&party[i], &trainer->party[monIndex], trainerGen);
+        struct TrainerMon adapted;
+        const struct TrainerMon *entry = &trainer->party[monIndex];
+        if (useEcology && G2Trainers_Adapt(&ecology, (unsigned)i, entry, &adapted))
+            entry = &adapted;
+        GenerateMonFromTrainerMon(&party[i], entry, trainerGen);
         if (badgeRematchCap != 0)
             ScaleGymRematchMonToBadgeCap(&party[i], badgeRematchCap);
     }
     Free(trainerGen);
 }
 
+void CreateNPCTrainerPartyFromTrainer(struct Pokemon *party, const struct Trainer *trainer)
+{
+    // External facilities and partner factories provide no ordinary route ID.
+    CreateNPCTrainerPartyFromTrainerForId(party, trainer, TRAINER_NONE);
+}
+
 static void CreateNPCTrainerParty(struct Pokemon *party, u16 trainerNum)
 {
     if (!GetTrainerStructFromId(trainerNum)->overrideTrainer)
     {
-        CreateNPCTrainerPartyFromTrainer(party, GetTrainerStructFromId(trainerNum));
+        CreateNPCTrainerPartyFromTrainerForId(party, GetTrainerStructFromId(trainerNum), trainerNum);
         return;
     }
 
@@ -2834,7 +2848,7 @@ static void CreateNPCTrainerParty(struct Pokemon *party, u16 trainerNum)
     tempTrainer.poolSize = origTrainer->poolSize;
     if (tempTrainer.partySize == 0)
         tempTrainer.partySize = origTrainer->partySize;
-    CreateNPCTrainerPartyFromTrainer(party, (const struct Trainer *)(&tempTrainer));
+    CreateNPCTrainerPartyFromTrainerForId(party, (const struct Trainer *)(&tempTrainer), trainerNum);
 }
 
 void CreateTrainerPartyForPlayer(void)
