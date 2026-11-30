@@ -38,6 +38,7 @@ def main():
         subprocess.run(['arm-none-eabi-ld','-T',str(ld),'--just-symbols='+str(a.elf.resolve()),
                         '--gc-sections','--undefined=RuneVendor_ArmRead','--undefined=RuneVendor_ArmSetMoney',
                         '--undefined=RuneVendor_ArmFillBag','--entry=RuneVendor_ArmShopSetup',
+                        '--undefined=RuneVendor_ArmVisit',
                         str(obj),'-o',str(elf)],check=True)
         subprocess.run(['arm-none-eabi-objcopy','-O','binary',str(elf),str(binary)],check=True)
         fixture=symbols(elf);data=bytearray(a.rom.read_bytes());injection=binary.read_bytes();offset=0x1F00000
@@ -84,6 +85,8 @@ def main():
             # Same real native-mode entry as the Summary UI test. No user save.
             run(1000);press(8);run(120);press(8);run(120);press(4);run(120)
             press(128);press(1);press(8);press(1);run(30);press(1);run(180)
+            assert call('RuneVendor_ArmVisit')==1
+            run(240);snap('rune-vendor-mtpyre')
             assert call('RuneVendor_ArmShopSetup',native['MtPyre_1F_Pokemart_Runes'])==1
             call('SetMainCallback2',native['CB2_InitBuyMenu']);run(120)
             require_task('Task_BuyMenu');snap('rune-counter')

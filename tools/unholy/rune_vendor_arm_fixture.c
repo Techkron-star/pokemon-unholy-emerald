@@ -4,8 +4,17 @@
 #include "item.h"
 #include "money.h"
 #include "event_data.h"
+#include "overworld.h"
+#include "field_screen_effect.h"
 #include "constants/maps.h"
 #include "constants/items.h"
+
+u32 RuneVendor_ArmVisit(void)
+{
+    SetWarpDestination(MAP_GROUP(MAP_MT_PYRE_1F),MAP_NUM(MAP_MT_PYRE_1F),WARP_ID_NONE,15,9);
+    DoWarp();
+    return 1;
+}
 
 u32 RuneVendor_ArmShopSetup(u32 stockAddress)
 {
