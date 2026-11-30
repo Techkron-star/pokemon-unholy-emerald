@@ -1543,7 +1543,22 @@ EventScript_ChooseMonForInGameTrade::
 	special ChoosePartyMon
 	lock
 	faceplayer
+	call EventScript_ProtectEnchantedTrade
 	return
+
+EventScript_ProtectEnchantedTrade::
+	specialvar VAR_RESULT, Enchantment_SelectedTradeHasRune
+	goto_if_eq VAR_RESULT, TRUE, EventScript_RemoveRuneBeforeTrade
+	return
+
+EventScript_RemoveRuneBeforeTrade:
+	msgbox Text_RemoveRuneBeforeTrade, MSGBOX_DEFAULT
+	setvar VAR_0x8004, PARTY_NOTHING_CHOSEN
+	return
+
+Text_RemoveRuneBeforeTrade:
+	.string "Quita la runa desde el resumen\n"
+	.string "antes de intercambiar este Pokémon.$"
 
 EventScript_GetInGameTradeSpecies::
 	specialvar VAR_RESULT, GetTradeSpecies
@@ -1756,3 +1771,5 @@ EventScript_PalletTown_PlayersHouse_2F_TurnOnPC::
 	.include "data/scripts/battle_frontier.inc"
 	.include "data/scripts/apricorn_tree.inc"
 	.include "data/scripts/wild_encounter.inc"
+
+	.include "data/maps/GenesisMirageApproach/scripts.inc"

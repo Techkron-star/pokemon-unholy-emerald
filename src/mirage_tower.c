@@ -1,4 +1,5 @@
 #include "global.h"
+#include "genesis2/mirage.h"
 #include "malloc.h"
 #include "bg.h"
 #include "event_data.h"
@@ -267,8 +268,10 @@ void TryStartMirageTowerPulseBlendEffect(void)
         return;
     }
 
-    if (gSaveBlock1Ptr->location.mapGroup != MAP_GROUP(MAP_ROUTE111)
-     || gSaveBlock1Ptr->location.mapNum != MAP_NUM(MAP_ROUTE111)
+    if (((gSaveBlock1Ptr->location.mapGroup != MAP_GROUP(MAP_ROUTE111)
+       || gSaveBlock1Ptr->location.mapNum != MAP_NUM(MAP_ROUTE111))
+      && (gSaveBlock1Ptr->location.mapGroup != MAP_GROUP(MAP_GENESIS_MIRAGE_APPROACH)
+       || gSaveBlock1Ptr->location.mapNum != MAP_NUM(MAP_GENESIS_MIRAGE_APPROACH)))
      || !FlagGet(FLAG_MIRAGE_TOWER_VISIBLE))
         return;
 
@@ -300,7 +303,7 @@ void SetMirageTowerVisibility(void)
     u16 rand;
     bool8 visible;
 
-    if (VarGet(VAR_MIRAGE_TOWER_STATE))
+    if (G2_MirageIsRelocated() || VarGet(VAR_MIRAGE_TOWER_STATE))
     {
         // Mirage Tower event has already been completed, hide it
         FlagClear(FLAG_MIRAGE_TOWER_VISIBLE);
@@ -335,7 +338,7 @@ static void PlayerDescendMirageTower(u8 taskId)
     struct ObjectEvent *fallingPlayer;
     struct ObjectEvent *player;
 
-    TryGetObjectEventIdByLocalIdAndMap(LOCALID_ROUTE111_PLAYER_FALLING, gSaveBlock1Ptr->location.mapNum, gSaveBlock1Ptr->location.mapGroup, &objectEventId);
+    TryGetObjectEventIdByLocalIdAndMap(G2_MirageFallingLocalId(), gSaveBlock1Ptr->location.mapNum, gSaveBlock1Ptr->location.mapGroup, &objectEventId);
     fallingPlayer = &gObjectEvents[objectEventId];
     gSprites[fallingPlayer->spriteId].y2 += 4;
     player = &gObjectEvents[gPlayerAvatar.objectEventId];

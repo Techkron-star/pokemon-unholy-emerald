@@ -16,6 +16,8 @@ struct G2_Geography {
     uint8_t progression, flags;
     const struct G2_VisualBank *visual;
     const struct G2_Atlas *atlas;
+    /* Reviewed local forest pieces. NULL keeps the legacy native silhouette. */
+    const uint8_t *forest;
 };
 struct G2_Map;
 struct G2_Entry;

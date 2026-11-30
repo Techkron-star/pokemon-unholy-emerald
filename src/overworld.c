@@ -1,4 +1,5 @@
 #include "global.h"
+#include "genesis2/mirage.h"
 #include "unholy_world_update.h"
 #include "unholy_qol.h"
 #include "hfc_watch.h"
@@ -715,6 +716,7 @@ void WarpIntoMap(void)
 
 void SetWarpDestination(s8 mapGroup, s8 mapNum, s8 warpId, s8 x, s8 y)
 {
+    G2_MirageRewriteWarp(&mapGroup, &mapNum, &warpId, &x, &y);
     SetWarpData(&sWarpDestination, mapGroup, mapNum, warpId, x, y);
 }
 

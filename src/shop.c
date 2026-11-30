@@ -1,5 +1,6 @@
 #include "global.h"
 #include "unholy_ui.h"
+#include "unholy_localization.h"
 #include "event_data.h"
 #include "constants/flags.h"
 #include "bg.h"
@@ -1646,7 +1647,36 @@ static void BuyMenuPrintItemDescriptionAndShowItemIcon(s32 item, bool8 onInit, s
     BuyMenuPrint(WIN_ITEM_DESCRIPTION, description, 3, 1, 0, COLORID_NORMAL);
 }
 
-// Calagua prices are local to its counters, never change bag resale values.
+// The rune counter keeps its prices local; runes remain unsellable artifacts.
+u32 GetRuneVendorPrice(enum Item item)
+{
+    switch (item)
+    {
+    case ITEM_RUNE_KINDNESS: return 8000;
+    case ITEM_RUNE_WRATH: return 12000;
+    case ITEM_RUNE_SLOTH: return 12000;
+    case ITEM_RUNE_PATIENCE: return 10000;
+    case ITEM_RUNE_GREED: return 15000;
+    default: return 0;
+    }
+}
+
+void RuneVendor_CheckLanguage(void)
+{
+    gSpecialVar_Result = UnholyIsSpanish();
+}
+
+static bool32 ShopItemIsUnique(enum Item item)
+{
+    u16 map = (gSaveBlock1Ptr->location.mapGroup << 8) | gSaveBlock1Ptr->location.mapNum;
+    // Key-item storage protects runes from selling/trading. At this counter
+    // they are repeatable stock, including when another copy is in the PC.
+    if (!sHorizonActive && map == MAP_MT_PYRE_1F && GetRuneVendorPrice(item))
+        return FALSE;
+    return GetItemImportance(item);
+}
+
+// Counter prices never change global item/re-sale values.
 static u32 GetShopPurchasePrice(enum Item item)
 {
     u32 price = GetItemPrice(item);
@@ -1654,6 +1684,8 @@ static u32 GetShopPurchasePrice(enum Item item)
 
     if (sHorizonActive)
         return HorizonGoodsReferencePrice(item);
+    if (map == MAP_MT_PYRE_1F && GetRuneVendorPrice(item))
+        return GetRuneVendorPrice(item);
     if (map != MAP_LILYCOVE_CITY_DEPARTMENT_STORE_2F
                        && map != MAP_LILYCOVE_CITY_DEPARTMENT_STORE_3F
                        && map != MAP_LILYCOVE_CITY_DEPARTMENT_STORE_4F
@@ -1686,7 +1718,7 @@ static void BuyMenuPrintPriceInList(u8 windowId, u32 itemId, u8 y)
                 6);
         }
 
-        if (GetItemImportance(itemId) && (CheckBagHasItem(itemId, 1) || CheckPCHasItem(itemId, 1)))
+        if (ShopItemIsUnique(itemId) && (CheckBagHasItem(itemId, 1) || CheckPCHasItem(itemId, 1)))
             StringCopy(gStringVar4, gText_SoldOut);
         else
             StringExpandPlaceholders(gStringVar4, gText_PokedollarVar1);
@@ -2208,7 +2240,7 @@ static void Task_BuyMenu(u8 taskId)
             else
                 sShopData->totalCost = gDecorations[itemId].price;
 
-            if (GetItemImportance(itemId) && (CheckBagHasItem(itemId, 1) || CheckPCHasItem(itemId, 1)))
+            if (ShopItemIsUnique(itemId) && (CheckBagHasItem(itemId, 1) || CheckPCHasItem(itemId, 1)))
                 BuyMenuDisplayMessage(taskId, gText_ThatItemIsSoldOut, BuyMenuReturnToItemList);
             else if (!IsEnoughMoney(&gSaveBlock1Ptr->money, sShopData->totalCost))
             {
@@ -2219,7 +2251,7 @@ static void Task_BuyMenu(u8 taskId)
                 if (sMartInfo.martType == MART_TYPE_NORMAL)
                 {
                     CopyItemName(itemId, gStringVar1);
-                    if (GetItemImportance(itemId))
+                    if (ShopItemIsUnique(itemId))
                     {
                         ConvertUIntToDecimalStringN(gStringVar2, sShopData->totalCost, STR_CONV_MODE_LEFT_ALIGN, MAX_MONEY_DIGITS);
                         StringExpandPlaceholders(gStringVar4, gText_YouWantedVar1ThatllBeVar2);

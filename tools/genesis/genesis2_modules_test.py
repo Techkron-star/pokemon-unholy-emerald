@@ -28,8 +28,8 @@ class ModulesTest(unittest.TestCase):
         td = tempfile.TemporaryDirectory()
         self.addCleanup(td.cleanup)
         root = Path(td.name)
-        paths = ['data/layouts/layouts.json', 'data/layouts/LavaridgeTown/map.bin',
-                 'data/layouts/Route102/map.bin', 'data/maps/LavaridgeTown/map.json',
+        paths = ['data/layouts/layouts.json', 'data/layouts/RustboroCity/map.bin',
+                 'data/layouts/Route102/map.bin', 'data/maps/RustboroCity/map.json',
                  'data/maps/Route102/map.json']
         paths.extend('data/tilesets/primary/general/'+name for name in APPROVED_ASSETS)
         for path in paths:
@@ -60,10 +60,13 @@ class ModulesTest(unittest.TestCase):
             grid = words(raw, 'source')
             x, y, w, h = source['x'], source['y'], module['width'], module['height']
             actual = [grid[(y+dy)*layout['width']+x+dx] for dy in range(h) for dx in range(w)]
-            self.assertEqual(actual, module['cells'])
+            self.assertEqual(actual, source.get('native_cells', module['cells']))
+            if 'native_cells' in source:
+                self.assertEqual(source['elevation_normalized_to'], 3)
+                self.assertEqual(module['cells'], [(v & 0x0FFF) | 0x3000 for v in actual])
             self.assertEqual(len(source['halo_cells']), (w+2)*(h+2))
             self.assertTrue(source['primary_only'])
-        self.assertEqual(self.catalog['modules'][0]['cells'], [0x35D6,0x35D7,0x35E6,0x35E7])
+        self.assertEqual(self.catalog['modules'][0]['cells'], [0x31CE,0x31CF,0x35D6,0x35D7,0x35E6,0x35E7])
 
     def test_unsupported_layout_does_not_read_assets(self):
         for layout in [dict(LAYOUT,primary_tileset='gTileset_Cave'),
@@ -77,7 +80,8 @@ class ModulesTest(unittest.TestCase):
         cases = [dict(base,width=0),dict(base,height=0),dict(base,width=37,height=1),
                  dict(base,width=True),dict(base,cells=None),dict(base,kind=True),
                  dict(base,cells=base['cells'][:-1]),dict(base,cells=base['cells']+[0]),
-                 dict(base,cells=[0x35D4,0x35D5,0x35E4,0x35E5])]
+                 dict(base,width=2,height=2,cells=[0x35D6,0x35D7,0x35E6,0x35E7]),
+                 dict(base,cells=[0x31CE,0x31CF,0x35D4,0x35D5,0x35E4,0x35E5])]
         for case in cases:
             with self.subTest(case=case):
                 with self.assertRaises(CatalogError):
@@ -108,29 +112,29 @@ class ModulesTest(unittest.TestCase):
 
     def test_changed_native_footprint_is_rejected(self):
         root = self.fixture()
-        path = root/'data/layouts/LavaridgeTown/map.bin'
+        path = root/'data/layouts/RustboroCity/map.bin'
         layouts = json.loads((root/'data/layouts/layouts.json').read_text())['layouts']
-        w = next(l['width'] for l in layouts if l['id']=='LAYOUT_LAVARIDGE_TOWN')
+        w = next(l['width'] for l in layouts if l['id']=='LAYOUT_RUSTBORO_CITY')
         data = bytearray(path.read_bytes())
-        struct.pack_into('<H',data,(5*w+12)*2,0x3001);path.write_bytes(data)
+        struct.pack_into('<H',data,(27*w+26)*2,0x3001);path.write_bytes(data)
         with self.assertRaises(CatalogError): extract_catalog(root,LAYOUT)
 
     def test_changed_source_halo_is_rejected(self):
         root = self.fixture()
-        path = root/'data/layouts/LavaridgeTown/map.bin'
+        path = root/'data/layouts/RustboroCity/map.bin'
         layouts = json.loads((root/'data/layouts/layouts.json').read_text())['layouts']
-        w = next(l['width'] for l in layouts if l['id']=='LAYOUT_LAVARIDGE_TOWN')
+        w = next(l['width'] for l in layouts if l['id']=='LAYOUT_RUSTBORO_CITY')
         data = bytearray(path.read_bytes())
-        struct.pack_into('<H',data,(4*w+11)*2,0x3001);path.write_bytes(data)
+        struct.pack_into('<H',data,(25*w+25)*2,0x3001);path.write_bytes(data)
         with self.assertRaises(CatalogError): extract_catalog(root,LAYOUT)
 
     def test_event_in_source_is_rejected(self):
         for field in ['object_events','warp_events','coord_events','bg_events']:
             with self.subTest(field=field):
                 root = self.fixture()
-                path = root/'data/maps/LavaridgeTown/map.json'
+                path = root/'data/maps/RustboroCity/map.json'
                 meta = json.loads(path.read_text())
-                meta.setdefault(field,[]).append({'x':12,'y':5})
+                meta.setdefault(field,[]).append({'x':26,'y':26})
                 path.write_text(json.dumps(meta))
                 with self.assertRaises(CatalogError): extract_catalog(root,LAYOUT)
 
@@ -138,7 +142,7 @@ class ModulesTest(unittest.TestCase):
         root = self.fixture()
         path = root/'data/layouts/layouts.json'
         data = json.loads(path.read_text())
-        next(l for l in data['layouts'] if l['id']=='LAYOUT_LAVARIDGE_TOWN')['width']=13
+        next(l for l in data['layouts'] if l['id']=='LAYOUT_RUSTBORO_CITY')['width']=27
         path.write_text(json.dumps(data))
         with self.assertRaises(CatalogError): extract_catalog(root,LAYOUT)
 

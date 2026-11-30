@@ -783,6 +783,10 @@ struct BattleStruct
     u8 gearOwner[MAX_BATTLERS_COUNT];        // entrenador × PARTY_SIZE + índice de equipo + 1
     u8 gearActivations[MAX_BATTLERS_COUNT];  // serial de activación para el HUD
     u8 artifactLastAnnounced[MAX_BATTLERS_COUNT]; // Avoid repeating notices per hit.
+    u8 enchantmentOwner[MAX_BATTLERS_COUNT];
+    u16 enchantmentId[MAX_BATTLERS_COUNT];
+    u16 enchantmentPatientTurn[MAX_BATTLERS_COUNT]; // paladinTurnSerial + 1, zero = inactive
+    u16 enchantmentGreedDefeats[PARTY_SIZE]; // distinct opposing party identities per wearer
     u8 gearHazardGuard[MAX_BATTLERS_COUNT]; // Umbral protects the entire current switch-in
     u16 gearSnapshotMove[MAX_BATTLERS_COUNT]; // movimiento en ejecución con bonificación fijada
     u16 gearSnapshotPercent[MAX_BATTLERS_COUNT];

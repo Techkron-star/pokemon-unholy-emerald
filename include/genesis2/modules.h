@@ -4,13 +4,14 @@
 #include <stddef.h>
 
 #define G2_MODULE_MAX_CELLS 36u
-#define G2_MODULE_CATALOG_VERSION UINT32_C(1)
+#define G2_MODULE_CATALOG_VERSION UINT32_C(2)
 
 enum G2_ModuleKind {
     G2_MODULE_TREE = 1,
     G2_MODULE_CLEARING = 2,
     G2_MODULE_POND = 3,
-    G2_MODULE_ISLAND = 4
+    G2_MODULE_ISLAND = 4,
+    G2_MODULE_PUDDLE = 5
 };
 
 /* Every footprint is copied atomically, including native collision/elevation.

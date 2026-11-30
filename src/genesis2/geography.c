@@ -1,5 +1,6 @@
 #include "genesis2/world.h"
 #include "genesis2/visuals.h"
+#include "genesis2/forest.h"
 
 int G2_GeographicCell(const struct G2_Map *m, uint32_t k)
 {
@@ -80,21 +81,30 @@ uint16_t G2_VisualCell(const struct G2_Map *m, const struct G2_Entry *e, uint32_
     uint8_t biome;
     if (!g || !g->visual) return id;
     biome=G2_CellBiome(m,e,e->seed,k);
-    if (!(g->visual->styleMask & (1u<<biome))) return id;
     if (e->plan.owner && e->plan.owner[k])
     {
         const struct G2_Placement *p=&e->plan.placements[e->plan.owner[k]-1u];
         const struct G2_Module *module=&m->catalog->modules[p->module];
         if (module->kind==G2_MODULE_TREE)
         {
-            uint32_t part=(k/m->width-p->origin/m->width)*module->width+k%m->width-p->origin%m->width;
             biome=G2_CellBiome(m,e,e->seed,p->origin);
-            return g->visual->styles[biome].tree[part];
+            /* The crown is passable but belongs to the same complete tree.
+             * Remap all six shapes with its origin biome, including the tip. */
+            if (!(g->visual->styleMask & (1u<<biome))) return id;
+            return g->visual->remap ? g->visual->remap[(uint32_t)biome*512u+id] : id;
         }
     }
-    /* Protected trigger/actor tiles retain their exact engine value. Only
-     * the drawing layer substitutes equivalent natural floor graphics. */
-    if (id==G2_GRASS || id==G2_SAND || id==2u || id==3u || id==4u || id==0xEu || id==0xFu)
+    if (!e->plan.owner || !e->plan.owner[k])
+        id=G2_ForestVisualId(g->forest,m->native,e->tiles,m->width,m->height,k,id);
+    if (!(g->visual->styleMask & (1u<<biome))) return id;
+    if (id==0x208u && g->visual->longGrassRoots
+        && g->visual->longGrassRoots[biome]!=G2_VISUAL_NO_METATILE)
+        return g->visual->longGrassRoots[biome];
+    /* Only plain generated ground selects the biome floor. Native soil
+     * edges (002), signs (003), flowers (004) and tree crowns (00E/00F)
+     * need their complete original shape, even on protected event islands.
+     * The per-metatile remap below can recolor natural art without erasing it. */
+    if (id==G2_GRASS || id==G2_SAND)
         return g->visual->styles[biome].floor;
     if (id==G2_TALL) return g->visual->styles[biome].tall;
     if (id<512u && g->visual->remap) return g->visual->remap[(uint32_t)biome*512u+id];

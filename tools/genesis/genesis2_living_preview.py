@@ -30,7 +30,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=Path,default=Path('build/genesis2-living-previews'));a=p.parse_args()
     a.output.mkdir(parents=True,exist_ok=True)
     exe=a.output/'export'
-    subprocess.run(['cc','-O2','-std=c99','-Iinclude',*['src/genesis2/'+n+'.c' for n in ['world','topology','geography','climate','atlas','cache']],'tools/genesis/genesis2_export.c','-o',str(exe)],check=True)
+    subprocess.run(['cc','-O2','-std=c99','-Iinclude',*['src/genesis2/'+n+'.c' for n in ['forest','world','topology','geography','climate','atlas','cache']],'tools/genesis/genesis2_export.c','-o',str(exe)],check=True)
     maps=json.loads(Path('build/genesis2-assets.json').read_text())['maps']
     names=['Route101','Route102','MauvilleCity','Route124','Underwater_Route124']
     panels=[]

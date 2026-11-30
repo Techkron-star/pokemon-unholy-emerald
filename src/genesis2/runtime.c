@@ -5,6 +5,8 @@
 #include "genesis2/visuals.h"
 #include "genesis2/fauna.h"
 #include "genesis2/cache.h"
+#include "genesis2/landmarks.h"
+#include "genesis2/mirage.h"
 #include "genesis_route_first.h"
 #include "gbax/gbax.h"
 #include "main.h"
@@ -20,7 +22,7 @@
 
 #define G2_RECORD_MAGIC 0x47325731u
 #define G2_TICK_UNITS 2048u
-#define G2_TICK_SCANLINES 64u /* ~4.7 ms plus one bounded two-unit batch */
+#define G2_TICK_SCANLINES 48u /* ~3.5 ms plus one bounded single-unit job */
 /* Sole root owner. Other engines must reserve siblings through this owner,
  * never start independent arenas at WORK_BASE. SAVX is never scratch. */
 struct G2_Runtime {
@@ -45,10 +47,33 @@ static EWRAM_DATA struct G2_Habitat sHabitatCache = {0};
 static EWRAM_DATA u16 sHabitatMap = 0;
 static EWRAM_DATA const struct G2_Entry *sPreparedEntry = NULL;
 static EWRAM_DATA bool8 sUnsafeLanding = FALSE;
+static EWRAM_DATA struct G2_MirageEntrance sMirageEntrance = {0};
+static EWRAM_DATA bool8 sMirageEntranceValid = FALSE;
 #define G2_PUBLICATION_BYTES ((G2_MAX_NATIVE_CELLS / 4u + 7u) / 8u)
 static EWRAM_DATA u8 sPublishedModules[G2_PUBLICATION_BYTES] = {0};
 static EWRAM_DATA u8 sRejectedModules[G2_PUBLICATION_BYTES] = {0};
 EWRAM_DATA struct G2_RuntimeStats gGenesis2Stats = {0};
+
+static void PrepareMirageEntrance(void)
+{
+    struct G2_LandmarkPoint point;
+    sMirageEntranceValid=FALSE;
+    if (sRuntime && !sRuntime->world.failed
+        && G2_SelectMirageEntrance(sG2Maps,sRuntime->entries,ARRAY_COUNT(sG2Maps),
+            sG2MirageAnchors,ARRAY_COUNT(sG2MirageAnchors),sRuntime->world.seed,&point))
+    {
+        sMirageEntrance=(struct G2_MirageEntrance){point.mapId,point.x,point.y,point.approachX,point.approachY};
+        sMirageEntranceValid=TRUE;
+    }
+}
+
+bool32 G2_GetMirageEntrance(struct G2_MirageEntrance *out)
+{
+    if (!out || !sRuntime || !sMirageEntranceValid || gGenesis2Stats.status!=3
+        || gSaveBlock2Ptr->optionsGenesisTerrain==GENESIS_TERRAIN_NATIVE) return FALSE;
+    *out=sMirageEntrance;
+    return TRUE;
+}
 
 static const struct G2_Record *ReadRecord(void)
 {
@@ -76,6 +101,7 @@ static void BeginWorld(u32 seed)
     size_t bytes = G2_StorageBytes(sG2Maps, ARRAY_COUNT(sG2Maps));
     void *tiles;
     sRuntime = NULL; sPublished = NULL; sPublishedEntry = NULL; sPreparedEntry=NULL;
+    sMirageEntranceValid=FALSE;
     sHabitatMap=0xFFFF;
     memset(&gGenesis2Stats, 0, sizeof(gGenesis2Stats));
     gGenesis2Stats.seed = seed;
@@ -156,12 +182,14 @@ static void RestorePreparedCache(void)
     gGenesis2Stats.phase=G2_READY;
     gGenesis2Stats.status=3;
     gGenesis2Stats.cacheStatus=2;
+    PrepareMirageEntrance();
 }
 
 void G2_CancelNewGame(void)
 {
     sIntroPending = FALSE;
     sRuntime = NULL; sPublished = NULL; sPublishedEntry = NULL;
+    sMirageEntranceValid=FALSE;
     memset(&gGenesis2Stats, 0, sizeof(gGenesis2Stats));
 }
 
@@ -257,9 +285,9 @@ void G2_RuntimeTick(void)
     if (!sRuntime || G2_Complete(&sRuntime->world)) return;
     before = gMain.vblankCounter1;
     clock = ScanClock();
-    for (units = 0; units < G2_TICK_UNITS && !G2_Complete(&sRuntime->world); units+=2u)
+    for (units = 0; units < G2_TICK_UNITS && !G2_Complete(&sRuntime->world); ++units)
     {
-        G2_Tick(&sRuntime->world, 2);
+        G2_Tick(&sRuntime->world, 1);
         if (ScanClock() - clock >= G2_TICK_SCANLINES) break;
     }
     ++gGenesis2Stats.ticks;
@@ -270,7 +298,11 @@ void G2_RuntimeTick(void)
     gGenesis2Stats.current=sRuntime->world.current;
     gGenesis2Stats.phase=sRuntime->world.current<sRuntime->world.mapCount
         ? sRuntime->entries[sRuntime->world.current].phase : G2_READY;
-    if (G2_Complete(&sRuntime->world)) gGenesis2Stats.status = sRuntime->world.failed ? 4 : 3;
+    if (G2_Complete(&sRuntime->world))
+    {
+        gGenesis2Stats.status = sRuntime->world.failed ? 4 : 3;
+        PrepareMirageEntrance();
+    }
 }
 
 bool32 G2_RuntimeComplete(void)
@@ -321,7 +353,7 @@ static void PublishModule(const struct G2_Map *m, const struct G2_Entry *e, u32 
     bool32 native = TRUE, generated = TRUE;
     s32 px = gSaveBlock1Ptr->pos.x, py = gSaveBlock1Ptr->pos.y;
     /* A native-mode save or a warp must never leave the player inside a tree. */
-    if (module->kind != G2_MODULE_CLEARING && ((px >= (s32)(p->origin % m->width)
+    if (module->kind != G2_MODULE_CLEARING && module->kind != G2_MODULE_PUDDLE && ((px >= (s32)(p->origin % m->width)
         && py >= (s32)(p->origin / m->width)
         && px < (s32)(p->origin % m->width + module->width)
         && py < (s32)(p->origin / m->width + module->height)) || ActorInModule(m,p,module)))
@@ -397,7 +429,7 @@ void G2_ReconcileCurrentModules(void)
         u32 x,y;
         bool32 intact = TRUE;
         if (!(sPublishedModules[i / 8u] & (1u << (i % 8u)))) continue;
-        if (module->kind != G2_MODULE_CLEARING && ActorInModule(sPublished,p,module)) intact = FALSE;
+        if (module->kind != G2_MODULE_CLEARING && module->kind != G2_MODULE_PUDDLE && ActorInModule(sPublished,p,module)) intact = FALSE;
         for (y = 0; y < module->height; ++y)
             for (x = 0; x < module->width; ++x)
             {
@@ -426,7 +458,10 @@ const u16 *G2_MapSourceForLoad(const struct MapHeader *header)
     {
         u32 k=(u32)y*header->mapLayout->width+(u32)x;
         u16 old=header->mapLayout->map[k],now=entry->tiles[k];
-        if ((now&MAPGRID_COLLISION_MASK) || ((old>>12)!=1u && (now>>12)==1u))
+        /* Authored warp arrivals may be colliding door metatiles. Only a
+         * generated change can introduce a new landing hazard; rejecting an
+         * intact door also suppresses the map's drawing bank on every exit. */
+        if (now!=old && ((now&MAPGRID_COLLISION_MASK) || ((old>>12)!=1u && (now>>12)==1u)))
         { sUnsafeLanding=TRUE; return NULL; }
     }
     sPreparedEntry=entry;
@@ -473,7 +508,7 @@ bool32 G2_ApplyCurrentMap(void)
             const struct G2_Placement *p=&entry->plan.placements[i];
             const struct G2_Module *module=&m->catalog->modules[p->module];
             sPublishedModules[i/8u]|=(u8)(1u<<(i%8u));
-            if (module->kind!=G2_MODULE_CLEARING && ActorInModule(m,p,module)) RejectModule(m,entry,i);
+            if (module->kind!=G2_MODULE_CLEARING && module->kind!=G2_MODULE_PUDDLE && ActorInModule(m,p,module)) RejectModule(m,entry,i);
         }
         gGenesis2Stats.publishedCells+=entry->changed;
     }
@@ -541,6 +576,9 @@ u16 G2_VisualMetatileAt(s32 x,s32 y,u16 value)
         return b->remap[(u32)sPublishedEntry->biomes[k]*512u+value];
     }
     if (gBackupMapLayout.map[LiveIndex(sPublished,(u32)k)]!=sPublishedEntry->tiles[k]) return value;
+    if (sMirageEntranceValid && sPublished->mapId==sMirageEntrance.mapId
+        && x-MAP_OFFSET==sMirageEntrance.x && y-MAP_OFFSET==sMirageEntrance.y)
+        return G2_MirageVisualAt(sPublished->mapId,x-MAP_OFFSET,y-MAP_OFFSET,sPublishedEntry->appearance[k]);
     return sPublishedEntry->appearance[k];
 }
 

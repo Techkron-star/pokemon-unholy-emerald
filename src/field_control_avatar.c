@@ -1,4 +1,6 @@
 #include "global.h"
+#include "genesis2/mirage.h"
+#include "unholy_enchantments.h"
 #include "pokelocator.h"
 #include "battle_setup.h"
 #include "bike.h"
@@ -436,6 +438,10 @@ static const u8 *GetInteractionScript(struct MapPosition *position, u8 metatileB
     }
 
     script = GetInteractedBackgroundEventScript(position, metatileBehavior, direction);
+    if (script != NULL)
+        return script;
+
+    script = G2_MirageInteractionAt(position->x - MAP_OFFSET, position->y - MAP_OFFSET);
     if (script != NULL)
         return script;
 
@@ -899,6 +905,7 @@ static bool8 TryStartStepCountScript(u16 metatileBehavior)
 
     if (!(gPlayerAvatar.flags & PLAYER_AVATAR_FLAG_FORCED_MOVE) && !MetatileBehavior_IsForcedMovementTile(metatileBehavior))
     {
+        Enchantment_FieldStep();
     #if OW_POISON_DAMAGE < GEN_5
         if (UpdatePoisonStepCounter() == TRUE)
         {

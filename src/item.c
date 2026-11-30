@@ -1,4 +1,5 @@
 #include "global.h"
+#include "unholy_enchantments.h"
 #include "unholy_localization.h"
 #include "item.h"
 #include "gear.h"
@@ -848,6 +849,8 @@ const u8 *GetItemName(enum Item itemId)
     const u8 *name;
 
     itemId = SanitizeItemId(itemId);
+    enum Enchantment enchantment = Enchantment_FromItem(itemId);
+    if (enchantment != ENCHANTMENT_NONE) return Enchantment_GetName(enchantment);
     gear = itemId >= ITEM_GEAR_VISOR_COSMICO && itemId <= ITEM_GEAR_ARMADURA_METEORICA
          ? Gear_FromItem(itemId) : GEAR_NONE;
     if (gear != GEAR_NONE)
@@ -917,6 +920,8 @@ u32 GetItemHoldEffectParam(enum Item itemId)
 
 const u8 *GetItemDescription(enum Item itemId)
 {
+    enum Enchantment enchantment = Enchantment_FromItem(itemId);
+    if (enchantment != ENCHANTMENT_NONE) return Enchantment_GetDescription(enchantment);
     enum Gear gear;
 
     itemId = SanitizeItemId(itemId);
@@ -954,7 +959,7 @@ enum Pocket GetItemDisplayPocket(enum Item itemId)
     enum Item validItem = SanitizeItemId(itemId);
     enum Pocket storagePocket = GetItemPocket(validItem);
 
-    if (storagePocket == POCKET_KEY_ITEMS && Gear_FromItem(validItem) != GEAR_NONE)
+    if (storagePocket == POCKET_KEY_ITEMS && (Gear_FromItem(validItem) != GEAR_NONE || Enchantment_FromItem(validItem) != ENCHANTMENT_NONE))
         return POCKET_GEARS;
 
     if (storagePocket == POCKET_ITEMS)

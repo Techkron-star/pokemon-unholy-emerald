@@ -1,4 +1,5 @@
 #include "global.h"
+#include "unholy_enchantments.h"
 #include "unholy_ui.h"
 #include "item_menu.h"
 #include "battle.h"
@@ -1936,7 +1937,7 @@ static void OpenContextMenu(u8 taskId)
             }
         }
         else if (gBagPosition.location == ITEMMENULOCATION_FIELD
-              && Gear_FromItem(gSpecialVar_ItemId) != GEAR_NONE)
+              && (Gear_FromItem(gSpecialVar_ItemId) != GEAR_NONE || Enchantment_FromItem(gSpecialVar_ItemId) != ENCHANTMENT_NONE))
         {
             // Gear is a separate slot, not a held item or registered key item.
             gBagMenu->contextMenuItemsPtr = sContextMenuItems_Gear;
@@ -2326,7 +2327,7 @@ static void ItemMenu_Give(u8 taskId)
 static void ItemMenu_Equip(u8 taskId)
 {
     RemoveContextWindow();
-    if (Gear_FromItem(gSpecialVar_ItemId) == GEAR_NONE)
+    if (Gear_FromItem(gSpecialVar_ItemId) == GEAR_NONE && Enchantment_FromItem(gSpecialVar_ItemId) == ENCHANTMENT_NONE)
     {
         ItemMenu_Cancel(taskId);
         return;

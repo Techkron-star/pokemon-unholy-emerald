@@ -336,6 +336,17 @@ static const u8 *const sUnholyCraftStatuses[] =
 // replacing a held item. Repeating a recipe creates another physical copy.
 static const struct UnholyCraftRecipe sUnholyCraftRecipes[] =
 {
+    // Provisional first-rune recipes; equipment is in Summary > Trainer Tools.
+    { ITEM_RUNE_KINDNESS, COMPOUND_STRING("+5% EXP por nivel\npositivo del rival."), FLAG_BADGE02_GET, 2,
+      {{ ITEM_GRASS_GEM, 1 }, { ITEM_EXP_CANDY_S, 2 }} },
+    { ITEM_RUNE_WRATH, COMPOUND_STRING("Hasta +15% daño\nsegún PS perdidos."), FLAG_BADGE02_GET, 2,
+      {{ ITEM_FIRE_GEM, 1 }, { ITEM_RED_SHARD, 2 }} },
+    { ITEM_RUNE_SLOTH, COMPOUND_STRING("Equipo vivo: +5% PS\ncada 50 pasos."), FLAG_BADGE02_GET, 2,
+      {{ ITEM_GRASS_GEM, 1 }, { ITEM_SITRUS_BERRY, 3 }} },
+    { ITEM_RUNE_PATIENCE, COMPOUND_STRING("-10% daño al cargar\no tras mov. estado."), FLAG_BADGE02_GET, 2,
+      {{ ITEM_ELECTRIC_GEM, 1 }, { ITEM_LIGHT_CLAY, 1 }} },
+    { ITEM_RUNE_GREED, COMPOUND_STRING("+8% premio por KO.\nDebe sobrevivir."), FLAG_BADGE02_GET, 2,
+      {{ ITEM_GHOST_GEM, 1 }, { ITEM_NUGGET, 1 }} },
     { ITEM_MEGA_RING, COMPOUND_STRING("Activa megaevolución.\nRequiere 4 medallas."), FLAG_BADGE04_GET, 3,
       {{ ITEM_RED_SHARD, 3 }, { ITEM_ARMORITE_ORE, 2 }, { ITEM_STAR_PIECE, 1 }} },
     { ITEM_Z_POWER_RING, COMPOUND_STRING("Activa movimientos Z.\nRequiere 5 medallas."), FLAG_BADGE05_GET, 3,

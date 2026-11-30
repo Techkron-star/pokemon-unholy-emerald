@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Extract a reviewed native module catalog, never infer complete art from noise.
 
-General's 2x2 standalone tree and 4x4 grass clearing were reviewed from the
+General's 2x3 standalone tree and 4x4 grass clearing were reviewed from the
 actual metatile atlas and native source layouts. No rocks, buildings, water,
 cliffs, cut trees or sprite events are guessed. Each module is primary-only:
 its references stay in General's 512 graphics tiles and six palette banks.
@@ -16,7 +16,7 @@ import re
 import struct
 import zlib
 
-VERSION = 1
+VERSION = 2
 MAX_CELLS = 36
 TREE, CLEARING = 1, 2
 ID, COLLISION, ELEVATION = 0x03FF, 0x0C00, 0xF000
@@ -31,15 +31,16 @@ APPROVED_ASSETS = {
     'palettes/02.pal': '6a2609b1c79e8489ed11182eb075edf0e25d80b5b3b7912c0de20dc5da594eb9',
 }
 
-# The tree is a complete 32x32 graphic: upper outer edges D6/D7 and lower
-# outer edges E6/E7. D4/D5 and E4/E5 are forest continuation pieces and are
-# intentionally excluded even though many native maps contain their 2x2 pair.
+# The complete tree includes its passable crown row. Rustboro's body uses
+# elevation 0; explicitly normalize elevation alone to the catalog's land
+# elevation 3. Graphics, behavior and per-cell collision remain native.
 RECIPES = (
     {'name': 'general_standalone_tree', 'kind': TREE,
-     'layout': 'LAYOUT_LAVARIDGE_TOWN', 'map': 'LavaridgeTown', 'x': 12, 'y': 5,
-     'width': 2, 'height': 2,
-     'cells': [0x35D6, 0x35D7, 0x35E6, 0x35E7],
-     'halo_sha256': 'f7b41628a95ba302951ba78371bc4cab52cf97ff6ba453514d0494a9c83cf056'},
+     'layout': 'LAYOUT_RUSTBORO_CITY', 'map': 'RustboroCity', 'x': 26, 'y': 26,
+     'width': 2, 'height': 3,
+     'native_cells': [0x31CE, 0x31CF, 0x05D6, 0x05D7, 0x05E6, 0x05E7],
+     'cells': [0x31CE, 0x31CF, 0x35D6, 0x35D7, 0x35E6, 0x35E7],
+     'halo_sha256': 'ab365e6f4ff61cac71c8bfcdaa247fe5caeefad314d58df12f3f93ae9032ab9b'},
     {'name': 'general_grass_clearing', 'kind': CLEARING,
      'layout': 'LAYOUT_ROUTE102', 'map': 'Route102', 'x': 36, 'y': 7,
      'width': 4, 'height': 4, 'cells': [0x3001] * 16,
@@ -93,7 +94,7 @@ def validate_module(module, metatiles, attributes):
                    and r['height'] == h and list(cells) == r['cells']), None)
     if recipe is None:
         raise CatalogError('module is not an approved complete graphic')
-    for cell in cells:
+    for i, cell in enumerate(cells):
         if not isinstance(cell, int) or not 0 <= cell <= 0xFFFF:
             raise CatalogError('module cell is not a native u16')
         mid = cell & ID
@@ -101,7 +102,7 @@ def validate_module(module, metatiles, attributes):
             raise CatalogError('module references unavailable/secondary metatiles')
         if cell & ELEVATION != 0x3000 or attributes[mid] != 0:
             raise CatalogError('module requires ordinary native elevation-3 behavior')
-        expected_collision = 0x0400 if kind == TREE else 0
+        expected_collision = 0x0400 if kind == TREE and i >= w else 0
         if cell & COLLISION != expected_collision:
             raise CatalogError('module collision differs from reviewed native art')
         for word in metatiles[mid*8:(mid+1)*8]:
@@ -125,7 +126,11 @@ def _extract_recipe(root, layouts, recipe, metatiles, attributes):
     grid = words(raw, str(path))
     if len(grid) != w*h:
         raise CatalogError('module source dimensions differ from block data')
-    cells = [grid[(y+dy)*w+x+dx] for dy in range(mh) for dx in range(mw)]
+    native_cells = [grid[(y+dy)*w+x+dx] for dy in range(mh) for dx in range(mw)]
+    if native_cells != recipe.get('native_cells', recipe['cells']):
+        raise CatalogError('reviewed source module changed')
+    cells = ([(v & ~ELEVATION) | 0x3000 for v in native_cells]
+             if 'native_cells' in recipe else native_cells)
     module = dict(width=mw, height=mh, kind=recipe['kind'], cells=cells)
     validate_module(module, metatiles, attributes)
     if cells != recipe['cells']:
@@ -148,6 +153,8 @@ def _extract_recipe(root, layouts, recipe, metatiles, attributes):
         'halo_radius': 1, 'halo_width': mw+2, 'halo_height': mh+2, 'halo_cells': halo,
         'halo_sha256': recipe['halo_sha256'], 'primary_only': True,
     }
+    if 'native_cells' in recipe:
+        module['source'].update(native_cells=native_cells, elevation_normalized_to=3)
     module['hash'] = checksum(module)
     return module
 

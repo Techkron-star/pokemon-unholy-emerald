@@ -4,6 +4,8 @@
 extern struct ItemSlot gMartPurchaseHistory[3];
 
 void CreatePokemartMenu(const u16 *itemsForSale);
+u32 GetRuneVendorPrice(enum Item item);
+void RuneVendor_CheckLanguage(void);
 void CreateHorizonShopMenu(void (*fieldReturn)(void));
 // Draws pixel-perfect Eclipse/Daylight chrome in existing GBA windows.
 void DrawUnholyUiPanelAccents(u8 windowId, u16 width, u16 height, u8 dividerY);

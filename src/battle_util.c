@@ -1,4 +1,5 @@
 #include "global.h"
+#include "unholy_enchantments.h"
 #include "battle_unholy_abilities.h"
 #include "battle.h"
 #include "battle_anim.h"
@@ -565,6 +566,10 @@ void HandleAction_UseMove(void)
     }
 
     Gear_OnMoveUsed(gBattlerAttacker, gCurrentMove, GetMoveType(gCurrentMove));
+    // Starting an attack ends public concentration; status protection starts
+    // only at the actual move announcement, after sleep/flinch/PP cancellation.
+    if (!IsBattleMoveStatus(gCurrentMove))
+        Enchantment_OnMoveUsed(gBattlerAttacker, gCurrentMove);
 
     gBattleStruct->eventState.atkCanceler = 0;
     ClearDamageCalcResults();
@@ -7817,6 +7822,12 @@ static inline uq4_12_t GetOtherModifiers(struct DamageContext *ctx)
     uq4_12_t finalModifier = UQ_4_12(1.0);
     u32 unmodifiedAttackerSpeed = gBattleMons[ctx->battlerAtk].speed;
     u32 unmodifiedDefenderSpeed = gBattleMons[ctx->battlerDef].speed;
+
+    if (!ctx->isSelfInflicted && ctx->battlerAtk != ctx->battlerDef)
+    {
+        DAMAGE_MULTIPLY_MODIFIER(PercentToUQ4_12(Enchantment_GetAttackPercent(ctx->battlerAtk)));
+        DAMAGE_MULTIPLY_MODIFIER(PercentToUQ4_12(Enchantment_GetDefensePercent(ctx->battlerDef)));
+    }
 
     //TODO: Behemoth Blade, Behemoth Bash, Dynamax Cannon (Dynamax)
     DAMAGE_MULTIPLY_MODIFIER(GetMinimizeModifier(ctx->move, ctx->battlerDef));

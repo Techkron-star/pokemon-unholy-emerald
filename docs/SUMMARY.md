@@ -198,3 +198,5 @@
 - [Genesis World Creator: configuración y generación inicial](GENESIS_WORLD_CREATOR.md)
 
 - [Genesis2: regiones ecológicas, Creator y caché persistente](GENESIS2_LIVING_WORLD.md)
+
+- [Encantamientos: primera tanda, guardado y pruebas](UNHOLY_ENCHANTMENTS.md)

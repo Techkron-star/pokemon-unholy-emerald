@@ -9985,6 +9985,76 @@ const struct ItemInfo gItemsInfo[] =
         .iconPalette = gItemIconPalette_CorazonTitan,
     },
 
+    [ITEM_RUNE_KINDNESS] =
+    {
+        .name = ITEM_NAME("Kindness Rune"),
+        .description = COMPOUND_STRING("+5% EXP per level\nthe foe is above you."),
+        .price = 0,
+        .importance = 1,
+        .pocket = POCKET_KEY_ITEMS,
+        .sortType = ITEM_TYPE_RELIC,
+        .type = ITEM_USE_BAG_MENU,
+        .fieldUseFunc = ItemUseOutOfBattle_CannotUse,
+        .iconPic = gItemIcon_TypeGem,
+        .iconPalette = gItemIconPalette_GrassGem,
+    },
+
+    [ITEM_RUNE_WRATH] =
+    {
+        .name = ITEM_NAME("Wrath Rune"),
+        .description = COMPOUND_STRING("Up to +15% damage\nas HP is lost."),
+        .price = 0,
+        .importance = 1,
+        .pocket = POCKET_KEY_ITEMS,
+        .sortType = ITEM_TYPE_RELIC,
+        .type = ITEM_USE_BAG_MENU,
+        .fieldUseFunc = ItemUseOutOfBattle_CannotUse,
+        .iconPic = gItemIcon_TypeGem,
+        .iconPalette = gItemIconPalette_FireGem,
+    },
+
+    [ITEM_RUNE_SLOTH] =
+    {
+        .name = ITEM_NAME("Sloth Rune"),
+        .description = COMPOUND_STRING("Living team heals\n5% HP each 50 steps."),
+        .price = 0,
+        .importance = 1,
+        .pocket = POCKET_KEY_ITEMS,
+        .sortType = ITEM_TYPE_RELIC,
+        .type = ITEM_USE_BAG_MENU,
+        .fieldUseFunc = ItemUseOutOfBattle_CannotUse,
+        .iconPic = gItemIcon_TypeGem,
+        .iconPalette = gItemIconPalette_GrassGem,
+    },
+
+    [ITEM_RUNE_PATIENCE] =
+    {
+        .name = ITEM_NAME("Patience Rune"),
+        .description = COMPOUND_STRING("-10% damage while\ncharging or patient."),
+        .price = 0,
+        .importance = 1,
+        .pocket = POCKET_KEY_ITEMS,
+        .sortType = ITEM_TYPE_RELIC,
+        .type = ITEM_USE_BAG_MENU,
+        .fieldUseFunc = ItemUseOutOfBattle_CannotUse,
+        .iconPic = gItemIcon_TypeGem,
+        .iconPalette = gItemIconPalette_ElectricGem,
+    },
+
+    [ITEM_RUNE_GREED] =
+    {
+        .name = ITEM_NAME("Greed Rune"),
+        .description = COMPOUND_STRING("+8% prize per unique\nfoe KO. Must survive."),
+        .price = 0,
+        .importance = 1,
+        .pocket = POCKET_KEY_ITEMS,
+        .sortType = ITEM_TYPE_RELIC,
+        .type = ITEM_USE_BAG_MENU,
+        .fieldUseFunc = ItemUseOutOfBattle_CannotUse,
+        .iconPic = gItemIcon_TypeGem,
+        .iconPalette = gItemIconPalette_GhostGem,
+    },
+
     [ITEM_GEAR_SKI_MASK] =
     {
         .name = ITEM_NAME("Ski Mask"),

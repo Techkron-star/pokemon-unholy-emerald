@@ -1,4 +1,5 @@
 #include "global.h"
+#include "unholy_enchantments.h"
 #include "unholy_localization.h"
 #include "unholy_move_ui.h"
 #include "battle_stamina.h"
@@ -7272,6 +7273,31 @@ static void TryGiveItemOrMailToSelectedMon(u8 taskId)
 {
     // EQUIP from the bag uses exactly the same Pokémon chooser as GIVE,
     // but it must never interact with MON_DATA_HELD_ITEM or its switch prompt.
+    if (Enchantment_FromItem(gPartyMenu.bagItem) != ENCHANTMENT_NONE)
+    {
+        struct Pokemon *mon = &gParties[B_TRAINER_PLAYER][gPartyMenu.slotId];
+        enum Enchantment current = Enchantment_GetEquipped(mon);
+        if (current != ENCHANTMENT_NONE && Enchantment_ToItem(current) != gPartyMenu.bagItem)
+        {
+            DisplayPartyMenuMessage(UnholyLocalize(COMPOUND_STRING("USE SUMMARY TO CONFIRM RUNE REPLACEMENT."), COMPOUND_STRING("REEMPLAZA LA RUNA DESDE EL RESUMEN.")), TRUE);
+            gTasks[taskId].func = Task_UpdateHeldItemSpriteAndClosePartyMenu;
+            return;
+        }
+        enum EnchantmentEquipResult result = Enchantment_TryEquipFromBag(mon, gPartyMenu.bagItem);
+        const u8 *message;
+        switch (result)
+        {
+        case ENCHANT_EQUIP_OK: message = UnholyLocalize(COMPOUND_STRING("ENCHANTMENT EQUIPPED!"), COMPOUND_STRING("¡ENCANTAMIENTO EQUIPADO!")); break;
+        case ENCHANT_EQUIP_ALREADY: message = COMPOUND_STRING("ALREADY EQUIPPED."); break;
+        case ENCHANT_EQUIP_BAG_FULL: message = COMPOUND_STRING("BAG FULL! NOT EQUIPPED."); break;
+        case ENCHANT_EQUIP_AMBIGUOUS: message = COMPOUND_STRING("IDENTICAL POKéMON FOUND. NOT EQUIPPED."); break;
+        case ENCHANT_EQUIP_STORAGE: message = COMPOUND_STRING("NO SPACE FOR ANOTHER ENCHANTMENT."); break;
+        default: message = COMPOUND_STRING("COULD NOT EQUIP ENCHANTMENT."); break;
+        }
+        DisplayPartyMenuMessage(message, TRUE);
+        gTasks[taskId].func = Task_UpdateHeldItemSpriteAndClosePartyMenu;
+        return;
+    }
     if (Gear_FromItem(gPartyMenu.bagItem) != GEAR_NONE)
     {
         struct Pokemon *mon = &gParties[B_TRAINER_PLAYER][gPartyMenu.slotId];

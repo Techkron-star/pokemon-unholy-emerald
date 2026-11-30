@@ -21,6 +21,17 @@ int main(int argc,char **argv){
   else if(!strcmp(command,"read")){assert(scanf("%x",&address)==1);printf("%08x\n",c->busRead32(c,address));}
   else if(!strcmp(command,"write")){assert(scanf("%x%x",&address,&key)==2);c->busWrite32(c,address,key);puts("written");}
   else if(!strcmp(command,"dump")){assert(scanf("%x%u%511s",&address,&n,path)==3);FILE*f=fopen(path,"wb");assert(f);for(unsigned i=0;i<n;++i)fputc(c->busRead8(c,address+i),f);fclose(f);puts("dumped");}
+  else if(!strcmp(command,"call")){
+   assert(scanf("%x%x",&address,&key)==2);int32_t saved[16],cpsr=0,pc=0,retval=0;char reg[8];
+   for(unsigned i=0;i<16;++i){snprintf(reg,sizeof(reg),"r%u",i);assert(c->readRegister(c,reg,&saved[i]));}
+   assert(c->readRegister(c,"cpsr",&cpsr));uint16_t ime=c->busRead16(c,0x04000208);c->busWrite16(c,0x04000208,0);
+   assert(c->writeRegister(c,"cpsr",address&1u?0xFF:0xDF));assert(c->writeRegister(c,"sp",0x03007C00));
+   assert(c->writeRegister(c,"r0",key));assert(c->writeRegister(c,"lr",0x03007E01));assert(c->writeRegister(c,"pc",address&~1u));
+   unsigned steps=0;do{c->step(c);assert(c->readRegister(c,"pc",&pc));assert(++steps<10000000);}while((uint32_t)pc!=0x03007E02);
+   assert(c->readRegister(c,"r0",&retval));assert(c->writeRegister(c,"cpsr",cpsr));
+   for(unsigned i=0;i<15;++i){snprintf(reg,sizeof(reg),"r%u",i);assert(c->writeRegister(c,reg,saved[i]));}
+   assert(c->writeRegister(c,"pc",saved[15]-(cpsr&32?2:4)));c->busWrite16(c,0x04000208,ime);printf("%08x\n",retval);
+  }
   else if(!strcmp(command,"quit"))break;
  }
  c->unloadROM(c);mCoreConfigDeinit(&c->config);c->deinit(c);free(video);return 0;

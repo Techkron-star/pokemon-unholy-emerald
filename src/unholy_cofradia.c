@@ -51,7 +51,7 @@ struct CofradiaRecord
     // special item ID once per save as permanent payment, not as custody.
     u8 specialPaymentUsed[(ITEMS_COUNT + 7) / 8];
 };
-STATIC_ASSERT(UNHOLY_SAVE4_COFRADIA_OFFSET + sizeof(struct CofradiaRecord) <= UNHOLY_SAVE4_PAYLOAD_BYTES, CofradiaFitsSave4);
+STATIC_ASSERT(UNHOLY_SAVE4_COFRADIA_OFFSET + sizeof(struct CofradiaRecord) <= UNHOLY_SAVE4_ENCHANTMENT_OFFSET, CofradiaFitsSave4);
 
 struct CofradiaDifficulty
 {

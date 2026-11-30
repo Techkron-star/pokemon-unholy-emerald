@@ -13,6 +13,7 @@
 #define UNHOLY_SAVE4_WALLET_OFFSET 1024 // independent from Horizon stock
 #define UNHOLY_SAVE4_GENESIS_OFFSET 1040 // 16-byte versioned world identity; no cached maps
 #define UNHOLY_SAVE4_COFRADIA_OFFSET 1088 // after the wallet record
+#define UNHOLY_SAVE4_ENCHANTMENT_OFFSET 1280 // versioned sparse per-mon rune registry
 #define UNHOLY_SAVE4_PAYLOAD_BYTES 1608 // 4 bytes reserved for CRC32
 
 // A fifth logical block fits in PokemonStorage's unused ninth-sector tail:

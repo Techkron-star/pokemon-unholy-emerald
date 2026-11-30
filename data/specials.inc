@@ -662,3 +662,4 @@ gSpecials::
 	def_special GenesisEvent_MewtwoAvailable
 	def_special GenesisEvent_TelluricGateAvailable
 	def_special GenesisEvent_ZygardeAvailable
+	def_special Enchantment_SelectedTradeHasRune
